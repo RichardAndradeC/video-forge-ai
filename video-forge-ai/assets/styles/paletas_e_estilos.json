@@ -102,6 +102,23 @@
       "texture": { "paper_opacity": 0.08, "grain_opacity": 0.05, "cutout_style": "sat" },
       "grade_default": "neutral",
       "design_notes": "Visual limpo com menor textura de papel, cortes ágeis e tipografia monoespaçada para métricas técnicas."
+    },
+    {
+      "id": "comic_story_2d",
+      "name": "Storytelling / Comic 2D (Ilustrado e Animado)",
+      "best_for": "Histórias em 2ª pessoa com humor, contraste de personagens, esportes, cotidiano e lições rápidas (9:16).",
+      "palette": {
+        "paper": "#FFF4DC",
+        "paper_alt": "#0B4F7A",
+        "ink": "#141416",
+        "accent": "#FF8A1E",
+        "alert": "#E63946"
+      },
+      "typography": { "display": "DejaVu Sans", "body": "DejaVu Sans", "mono": "IBM Plex Mono" },
+      "motion": { "fps": 30, "stop_motion_fps": 15, "easing": [0.78, 0.0, 0.22, 1.0] },
+      "texture": { "paper_opacity": 0.0, "grain_opacity": 0.06, "cutout_style": "sat" },
+      "grade_default": "warm",
+      "design_notes": "Traço preto grosso, cel-shading vibrante, expressões faciais exageradas, título de capa bold itálico com contorno forte no topo e movimento 2.5D (zoom, pan, shake e flashes)."
     }
   ]
 }

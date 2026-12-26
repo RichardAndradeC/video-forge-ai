@@ -1,0 +1,115 @@
+{
+  "schema_version": "1.0.0",
+  "project_id": "corrida_vs_piscina_demo",
+  "title": "Você corre 10 km, mas afunda em 50 metros",
+  "style_id": "comic_story_2d",
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "art_direction": {
+    "global_style_prompt": "stylized 2D comic book illustration, thick crisp black ink outlines, vibrant cel-shading, expressive cartoon facial anatomy, semi-realistic painted atmospheric background, vertical 9:16 composition, generous upper third space for title, no embedded text, no watermarks",
+    "negative_prompt": "photorealistic photo, blurry, muddy lighting, deformed hands, extra limbs, text, letters, logo, watermark, speech bubble, low contrast",
+    "palette": {
+      "bg_hex": "#0B4F7A",
+      "bg_secondary_hex": "#072D4A",
+      "ink_hex": "#141416",
+      "primary_text_hex": "#FFF4DC",
+      "accent_hex": "#FF8A1E"
+    }
+  },
+  "cover": {
+    "line_top": "NEM PERDEU",
+    "line_accent": "O FÔLEGO!",
+    "duration_sec": 2.4,
+    "margin_top_px": 240
+  },
+  "characters": [
+    {
+      "id": "protagonista",
+      "name": "Você (Corredor)",
+      "role": "Narrador em 2ª pessoa, confiante no asfalto mas sem técnica na água",
+      "visual_anchor": "athletic Brazilian man in his late 20s, short dark eyebrows, black swim cap, reflective blue goggles pushed up on forehead, tanned skin, stubble, expressive comic eyes",
+      "voice_hint": "pt-BR-AntonioNeural (+6%, -1Hz)"
+    },
+    {
+      "id": "veterana",
+      "name": "Dona Marta",
+      "role": "Nadadora veterana de 68 anos, calma e ultraeficiente",
+      "visual_anchor": "smiling 68-year-old Brazilian woman swimmer, white floral swim cap, turquoise swimming goggles, serene confident expression, graceful horizontal freestyle posture",
+      "voice_hint": "pt-BR-FranciscaNeural (-2%, +0Hz)"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "sc_01",
+      "duration_sec": 3.8,
+      "narration": "No asfalto você fecha dez quilômetros sorrindo. Na piscina, cinquenta metros já parecem o Everest.",
+      "emotion": "choque_comico",
+      "camera_motion": "zoom_in",
+      "characters_in_scene": ["protagonista"],
+      "prompt_en": "close-up at edge of bright blue indoor swimming pool, gripping wet tile ledge exhausted with water droplets and wide shocked eyes, bright overhead reflections on clear cyan water",
+      "onomatopoeia": "UFA!",
+      "comic_caption": "50 METROS...",
+      "sfx_cue": "splash",
+      "flash_in": false,
+      "speed_lines": false
+    },
+    {
+      "id": "sc_02",
+      "duration_sec": 4.0,
+      "narration": "Aí a Dona Marta, de sessenta e oito anos, passa na raia do lado deslizando como um torpedo.",
+      "emotion": "contraste_ironico",
+      "camera_motion": "pan_right",
+      "characters_in_scene": ["protagonista", "veterana"],
+      "prompt_en": "foreground runner clinging to pool edge looking stunned sideways, midground senior woman gliding effortlessly in freestyle past blue-and-white lane rope with subtle crisp splash",
+      "onomatopoeia": "VUUUSH!",
+      "comic_caption": "RAIA DO LADO",
+      "sfx_cue": "whoosh_water",
+      "flash_in": true,
+      "speed_lines": true
+    },
+    {
+      "id": "sc_03",
+      "duration_sec": 4.4,
+      "narration": "O segredo não é pulmão maior. É soltar o ar dentro da água em vez de travar o peito.",
+      "emotion": "revelacao_didatica",
+      "camera_motion": "punch_shake",
+      "characters_in_scene": ["protagonista"],
+      "prompt_en": "underwater split-level comic view showing swimmer exhaling steady stream of crisp white bubbles beneath the surface, dynamic diagonal angle, glowing sunlight rays penetrating teal pool water",
+      "onomatopoeia": "BLUB!",
+      "comic_caption": "SOLTE O AR NA ÁGUA",
+      "sfx_cue": "bubbles",
+      "flash_in": true,
+      "speed_lines": false
+    },
+    {
+      "id": "sc_04",
+      "duration_sec": 4.2,
+      "narration": "Quadril alto, braçada longa e menos força bruta. Em poucas semanas, o cansaço despenca.",
+      "emotion": "evolucao_confiante",
+      "camera_motion": "zoom_out",
+      "characters_in_scene": ["protagonista", "veterana"],
+      "prompt_en": "overhead dynamic angle of two swimmers gliding smoothly in parallel lanes with clean aerodynamic body alignment and symmetrical wake trails in deep sapphire water",
+      "onomatopoeia": "SWISH!",
+      "comic_caption": "RITMO & DESLIZE",
+      "sfx_cue": "sub_hit",
+      "flash_in": false,
+      "speed_lines": true
+    },
+    {
+      "id": "sc_05",
+      "duration_sec": 3.6,
+      "narration": "E você: qual foi a maior distância que conseguiu nadar sem parar na borda?",
+      "emotion": "chamada_comunidade",
+      "camera_motion": "hold_breathe",
+      "characters_in_scene": ["protagonista", "veterana"],
+      "prompt_en": "warm upbeat comic closing frame at pool edge, both swimmers smiling and giving friendly thumbs up with towels over shoulders, golden window sunlight across sparkling pool tiles",
+      "onomatopoeia": "",
+      "comic_caption": "CONTA NOS COMENTÁRIOS",
+      "sfx_cue": "marker",
+      "flash_in": false,
+      "speed_lines": false
+    }
+  ],
+  "cta_question": "Qual foi a maior distância que você já nadou sem parar?"
+}

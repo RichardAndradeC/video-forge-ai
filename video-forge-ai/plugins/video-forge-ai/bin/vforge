@@ -16,7 +16,7 @@ CMD="${1:-}"
 shift || true
 if [ -z "$CMD" ]; then
   echo "Uso: vforge <script.py> [args...]"
-  echo "Scripts: fetch_reference.py | analyze_reference.py | fetch_media.py | fetch_broll.py | generate_voice.py | build_assets.py | remove_bg.py | build_audio.py | waveform_plot.py | render_map_short.py | contact_sheet.py | podcast_cutter.py | ass_captions.py | run_pipeline.py | qa_check.py | extract_last_frame.py | assemble_video.py | social_queue.py | publish_adapters.py | analytics_loop.py"
+  echo "Scripts: fetch_reference.py | analyze_reference.py | fetch_media.py | fetch_broll.py | generate_voice.py | build_assets.py | remove_bg.py | build_comic_prompts.py | build_comic_cover.py | render_comic_reel.py | build_audio.py | waveform_plot.py | render_map_short.py | contact_sheet.py | podcast_cutter.py | ass_captions.py | run_pipeline.py | qa_check.py | extract_last_frame.py | assemble_video.py | social_queue.py | publish_adapters.py | analytics_loop.py"
   exit 0
 fi
 exec "$PY" "$REPO_ROOT/scripts/$CMD" "$@"

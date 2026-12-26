@@ -8,19 +8,20 @@ Este arquivo orienta agentes de IA (Claude Code, Codex ou equivalentes) sobre co
 Briefing (Portão 1)
   ├── [Com referência]  → reference-ingestor → style-analyzer (Blueprint JSON/MD)
   ├── [Sem referência]  → viral-factory (lê analytics/learnings.md + paletas_e_estilos.json)
+  ├── [Comic / História 2D] → comic-storyteller (build_comic_prompts.py + render_comic_reel.py)
   ├── [Podcast / Entrevista] → podcast-clipper (podcast_cutter.py + ass_captions.py)
   ├── [YouTube Longo]   → youtube-long-writer (youtube_long_script.schema.json)
   └── [Minidrama]       → minidrama-director (Bíblia + Roteiro + Plano de Cenas)
             ↓
 Portão 2 (Aprovação do Roteiro / Blueprint / Diálogos)
             ↓
-Áudio primeiro: generate_voice.py  →  Mídia licenciada / build_assets.py / (IA opcional c/ prévia de custo)
+Áudio primeiro: generate_voice.py  →  Mídia licenciada / build_assets.py / prompts locais (sem API paga obrigatória)
             ↓
 Portão 3 (Aprovação de Assets, Atribuições e Custos)
             ↓
   ├── [Minidrama / Cenas encadeadas] → frame-continuity (extract_last_frame.py)
   ├── [Design sonoro]                → sound-designer (build_audio.py)
-  └── [Montagem / Render]            → render_map_short.py OU widescreen-assembler (assemble_video.py)
+  └── [Montagem / Render]            → render_map_short.py OU render_comic_reel.py OU widescreen-assembler (assemble_video.py)
             ↓
 Portão 4 (Preview de quadros-chave + revisão de mix)
             ↓
@@ -38,6 +39,7 @@ analytics-optimizer → atualiza analytics/learnings.md para os próximos vídeo
 | `reference-ingestor` | Usuário envia URL (YT/IG/TT/FB/outros) ou arquivo local de referência | `scripts/fetch_reference.py` | — |
 | `style-analyzer` | Extrair Blueprint abstrato antiplágio do vídeo ingerido | `scripts/analyze_reference.py` | `schemas/style_blueprint.schema.json` |
 | `viral-factory` | Criar vídeo original curto (documentário, mapa, Vox, colagem, curiosidade, decupagem) | `scripts/fetch_media.py`, `scripts/fetch_broll.py`, `scripts/generate_voice.py`, `scripts/build_assets.py`, `scripts/remove_bg.py`, `scripts/render_map_short.py`, `scripts/run_pipeline.py` | `schemas/style_catalog.schema.json` |
+| `comic-storyteller` | História em 2ª pessoa ilustrada/comic 2D com humor, capa bold e animação 2.5D (grátis/local) | `scripts/build_comic_prompts.py`, `scripts/build_comic_cover.py`, `scripts/render_comic_reel.py` | `schemas/comic_storyboard.schema.json` |
 | `podcast-clipper` | Decupar podcast/entrevista em cortes `9:16` virais com legendas karaokê `.ass` | `scripts/podcast_cutter.py`, `scripts/ass_captions.py` | `schemas/podcast_edl.schema.json` |
 | `youtube-long-writer` | Roteiro longo PT-BR (ângulo, 3 títulos, thumbnail, abertura 30s e blocos de retenção) | `templates/youtube_longo_exemplo.json` | `schemas/youtube_long_script.schema.json` |
 | `minidrama-director` | Criar novelinha realista (arco dramático, diálogos, bíblia de continuidade) | — | `schemas/character_bible.schema.json`, `schemas/minidrama_script.schema.json` |
@@ -56,8 +58,19 @@ analytics-optimizer → atualiza analytics/learnings.md para os próximos vídeo
 - **Auditor de QA:** valida checklist completo (sem sobreposição de texto, zonas seguras, `sfx_map.json` coerente, `-14 LUFS`, atribuições CC).
 - **Distribuidor/Analista:** gerencia fila local (`America/Bahia`), publica somente após Portão 6 e fecha o ciclo em `analytics/learnings.md`.
 
+## Roteador Automático por Tipo de Vídeo
+| Tipo pedido pelo usuário | Pipeline / Skill | Motor principal |
+| --- | --- | --- |
+| Documentário de mapa, geopolítica, crise | `viral-factory` (`colagem_documental`) | `render_map_short.py` |
+| História em 2ª pessoa, humor, cartoon/quadrinho 2D | `comic-storyteller` (`comic_story_2d`) | `build_comic_prompts.py` + `render_comic_reel.py` |
+| Podcast, entrevista, vídeo falado longo | `podcast-clipper` | `podcast_cutter.py` + `ass_captions.py` |
+| Vídeo longo YouTube `16:9` | `youtube-long-writer` + `widescreen-assembler` | `assemble_video.py` |
+| Minidrama / novelinha realista encadeada | `minidrama-director` + `frame-continuity` | `extract_last_frame.py` + `assemble_video.py` |
+| Vídeo de referência (URL / arquivo local) | `reference-ingestor` + `style-analyzer` | `fetch_reference.py` + `analyze_reference.py` |
+
 ## Regras Rápidas para Agentes
 1. Leia sempre `REGRAS.md` antes de iniciar um trabalho novo.
 2. Em caso de falha de download em rede social, execute `--check-update`, classifique o erro ao usuário e ofereça imediatamente o fallback de arquivo local — **não** tente contorno abusivo.
 3. No Windows, invoque scripts via Git Bash ou use os wrappers `.cmd` em `plugins/video-forge-ai/bin/`.
 4. Mantenha `analytics/learnings.md` livre de segredos ou dados pessoais sensíveis.
+5. Nunca conecte APIs externas pagas sem confirmação explícita: no modo `comic_story_2d`, priorize imagem nativa da própria IA, SVG em camadas, ComfyUI local ou fallback procedural.

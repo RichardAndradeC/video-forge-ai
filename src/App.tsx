@@ -16,14 +16,14 @@ const MODULES = [
   {
     code: 'B',
     title: 'Fábrica Viral Original',
-    desc: 'Template documental completo, catálogo de 6 estilos/paletas, busca NASA/Wikimedia, B-roll Pexels/Pixabay opcional e recorte local (rembg + tesoura).',
-    files: 'fetch_media.py · fetch_broll.py · remove_bg.py · build_assets.py · render_map_short.py',
+    desc: 'Template documental completo, catálogo de 7 estilos/paletas (incl. comic_story_2d), busca NASA/Wikimedia, B-roll opcional e recorte local.',
+    files: 'fetch_media.py · fetch_broll.py · remove_bg.py · render_map_short.py',
   },
   {
     code: 'C',
-    title: 'Minidramas e Podcast',
-    desc: 'Bíblia de continuidade, Scene Chaining (último frame limpo), cortes de podcast com remoção de silêncios, legendas karaokê .ass e mix -14 LUFS.',
-    files: 'extract_last_frame.py · podcast_cutter.py · ass_captions.py · build_audio.py',
+    title: 'Minidramas, Comic 2D e Podcast',
+    desc: 'Scene Chaining, histórias ilustradas em 2ª pessoa (capa bold, prompts consistentes e animação 2.5D sem API paga), cortes de podcast e legendas .ass.',
+    files: 'extract_last_frame.py · render_comic_reel.py · podcast_cutter.py · ass_captions.py',
   },
   {
     code: 'D',
@@ -40,7 +40,7 @@ const MODULES = [
   {
     code: 'F',
     title: 'Setup, Modo --auto e QA Visual',
-    desc: 'Orquestrador ponta a ponta (--auto), auditoria BT.709/LUFS, folha de quadros PNG, gráfico de waveform/SFX, setup multiplataforma e 22 testes.',
+    desc: 'Orquestrador (--auto), roteador por tipo de vídeo, auditoria BT.709/LUFS, folha de quadros PNG, waveform/SFX e suíte de testes automatizados.',
     files: 'run_pipeline.py · qa_check.py · contact_sheet.py · waveform_plot.py',
   },
 ];
@@ -48,7 +48,7 @@ const MODULES = [
 const PUSH_COMMANDS = `cd video-forge-ai
 git init -b main
 git add .
-git commit -m "feat: release video-forge-ai v2.0.0"
+git commit -m "feat: release video-forge-ai v2.1.0"
 
 # Opção 1 — GitHub CLI (repositório privado):
 gh repo create video-forge-ai --private --source=. --remote=origin --push
@@ -91,7 +91,7 @@ export default function App() {
           <p className="mt-3 max-w-2xl text-base leading-relaxed text-[#29292B]/80">
             Repositório modular pronto para publicação no GitHub, consolidando o pipeline documental
             do Canal de Suez, arquitetura <em>clean-room</em> compatível com plugins Claude Code /
-            Codex, 12 skills, 21 scripts Python, 9 schemas JSON, catálogo de 6 estilos, guias e testes automatizados.
+            Codex e Gemini/Antigravity, 13 skills, 24 scripts Python, 10 schemas JSON, catálogo de 7 estilos (incl. Comic 2D), guias e testes automatizados.
           </p>
         </header>
 

@@ -10,7 +10,7 @@ Pipeline modular e multiplataforma para produção de **vídeos curtos virais (9
 
 | Caminho | O que contém |
 | --- | --- |
-| **[`video-forge-ai/`](video-forge-ai/)** | **Pipeline principal completo** (100% Python + FFmpeg): 21 scripts, 12 skills, 9 schemas JSON, templates, docs, catálogo de estilos e testes automatizados. |
+| **[`video-forge-ai/`](video-forge-ai/)** | **Pipeline principal completo** (100% Python + FFmpeg): 24 scripts, 13 skills, 10 schemas JSON, catálogo de 7 estilos, templates, docs e testes automatizados. |
 | [`src/`](src/) · [`index.html`](index.html) | Painel web leve de visão geral (React + Vite) que acompanha este projeto. |
 
 > **Dica para agentes de IA (Claude Code, Codex, Gemini/Antigravity):** os arquivos de instrução ficam em [`video-forge-ai/AGENTS.md`](video-forge-ai/AGENTS.md), [`video-forge-ai/REGRAS.md`](video-forge-ai/REGRAS.md), [`video-forge-ai/CLAUDE.md`](video-forge-ai/CLAUDE.md) e [`video-forge-ai/GEMINI.md`](video-forge-ai/GEMINI.md) (com ponteiros automáticos também nesta raiz).
@@ -23,11 +23,11 @@ Pipeline modular e multiplataforma para produção de **vídeos curtos virais (9
 2. **Inspiração clean-room de `paullabs/edit-labs-ai` (v2.2.0):** compatibilidade com plugins Claude Code / Codex (`.claude-plugin/` e `AGENTS.md`), execução no Windows via Git Bash + wrappers `.cmd`, ambientes isolados fora do plugin, portões humanos de aprovação e estilos clássicos (cortes de podcast, colagem em camadas, curiosidade histórica, explicador estilo Vox, documentário de arquivo e decupagem) evoluídos em código **100% original**.
 3. **Seis módulos integrados (A–F):**
    - **Módulo A — Ingestor Multiplataforma (sem plágio):** YouTube, Instagram, TikTok (detecta carrossel `/photo/`), Facebook, Vimeo/X/Twitch/outros via `yt-dlp`, URLs diretas e arquivos locais, com fallback imediato, `curl_cffi` opcional e cookies estritamente opt-in.
-   - **Módulo B — Fábrica de Vídeos Virais Originais:** roteiros ≤ ~90 palavras, hooks, open loops, zonas seguras `9:16`, catálogo de 6 estilos/paletas, busca NASA/Wikimedia, B-roll Pexels/Pixabay opcional e recorte local (`rembg` + fallback tesoura).
-   - **Módulo C — Minidramas Realistas e Cortes de Podcast:** bíblia de continuidade, encadeamento por **último frame limpo** (`extract_last_frame.py`), detecção de silêncios + rubrica viral (`podcast_cutter.py`), legendas karaokê `.ass` (`ass_captions.py`) e mixagem `-14 LUFS`.
+   - **Módulo B — Fábrica de Vídeos Virais Originais:** roteiros ≤ ~90 palavras, hooks, open loops, zonas seguras `9:16`, catálogo de 7 estilos/paletas (incluindo **`comic_story_2d`**), busca NASA/Wikimedia, B-roll Pexels/Pixabay opcional e recorte local (`rembg` + fallback tesoura).
+   - **Módulo C — Minidramas, Comic 2D e Cortes de Podcast:** bíblia de continuidade, encadeamento por **último frame limpo** (`extract_last_frame.py`), modo **Storytelling / Comic 2D** sem API paga (`build_comic_prompts.py`, `build_comic_cover.py`, `render_comic_reel.py`), cortes de podcast (`podcast_cutter.py`), legendas karaokê `.ass` (`ass_captions.py`) e mixagem `-14 LUFS`.
    - **Módulo D — Pipeline Dual-Format (`9:16` / `16:9`) e YouTube Longo:** normalização e concatenação sem dessincronia, capítulos/timestamps, cortes verticais sem barras pretas (`assemble_video.py`) e template de roteiro longo PT-BR.
    - **Módulo E — Redes Sociais e Loop de Aprendizado:** fila local e calendário desde o dia 1 (`America/Bahia`), importador CSV de métricas e adaptadores oficiais opt-in para YouTube Data/Analytics API, TikTok Content Posting API e Instagram Graph API.
-   - **Módulo F — Setup, Modo `--auto` e QA Visual:** setup idempotente multiplataforma, portões de aprovação em `REGRAS.md`, auditoria técnica (`bt709` / `-14 LUFS`), folha de quadros PNG, gráfico de waveform/SFX e suíte de testes (`22` testes automatizados).
+   - **Módulo F — Setup, Modo `--auto` e QA Visual:** setup idempotente multiplataforma, portões de aprovação em `REGRAS.md`, auditoria técnica (`bt709` / `-14 LUFS`), folha de quadros PNG, gráfico de waveform/SFX e suíte de testes (`26` testes automatizados).
 
 ---
 
@@ -116,6 +116,11 @@ python scripts/ass_captions.py work/palavras.json --out-ass work/legendas.ass --
 # Conferência visual: folha de quadros + forma de onda do áudio/SFX
 python scripts/contact_sheet.py out/corte_9x16.mp4 --out work/folha_quadros.png
 python scripts/waveform_plot.py work/suez/audio/mix_final.wav --sfx-map work/suez/audio/sfx_map.json --out work/waveform.png
+
+# Modo Comic / Storytelling 2D (v2.1 — zero API paga)
+python scripts/build_comic_prompts.py templates/comic_story_exemplo.json --out-dir work/comic_prompts
+python scripts/build_comic_cover.py --top "NEM PERDEU" --accent "O FÔLEGO!" --out work/capa_comic.png
+python scripts/render_comic_reel.py templates/comic_story_exemplo.json --out out/comic_reel.mp4 --cover-out out/capa_final.png
 ```
 
 Veja os exemplos completos de minidrama (`extract_last_frame.py`), montagem `16:9`/`9:16` (`assemble_video.py`), fila local (`social_queue.py`) e loop de métricas (`analytics_loop.py`) em [`video-forge-ai/README.md`](video-forge-ai/README.md).
@@ -125,7 +130,7 @@ Veja os exemplos completos de minidrama (`extract_last_frame.py`), montagem `16:
 ## Como usar como Plugin / Multi-Agente
 
 - **Claude Code / Codex:** manifestos em `video-forge-ai/.claude-plugin/` e `video-forge-ai/plugins/video-forge-ai/` com wrappers em `video-forge-ai/plugins/video-forge-ai/bin/` (`vforge` e `vforge.cmd`).
-- **Gemini CLI / Antigravity / Outras IAs:** leem [`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md) e [`GEMINI.md`](GEMINI.md) automaticamente, e seguem as 12 skills no padrão aberto `SKILL.md` em [`video-forge-ai/skills/`](video-forge-ai/skills/).
+- **Gemini CLI / Antigravity / Outras IAs:** leem [`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md) e [`GEMINI.md`](GEMINI.md) automaticamente, e seguem as 13 skills no padrão aberto `SKILL.md` em [`video-forge-ai/skills/`](video-forge-ai/skills/).
 
 ## Documentação Principal
 

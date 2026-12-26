@@ -2,7 +2,7 @@
 
 Antes de executar qualquer tarefa neste repositório, leia e siga:
 
-1. **[`AGENTS.md`](AGENTS.md)** — Fluxo mestre, mapa das 12 skills (`skills/*/SKILL.md`), scripts e schemas JSON.
+1. **[`AGENTS.md`](AGENTS.md)** — Fluxo mestre, roteador por tipo de vídeo, mapa das 13 skills (`skills/*/SKILL.md`), scripts e schemas JSON.
 2. **[`REGRAS.md`](REGRAS.md)** — Regras inegociáveis (antiplágio, custos, portões humanos 1–6, segurança e qualidade técnica).
 
 ## Convenções Rápidas

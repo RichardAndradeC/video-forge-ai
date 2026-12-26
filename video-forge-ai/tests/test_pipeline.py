@@ -357,5 +357,54 @@ class TestV2Modules(unittest.TestCase):
         self.assertEqual(common.validate_against_schema(edl, "podcast_edl.schema.json"), [])
 
 
+import build_comic_cover  # noqa: E402
+import build_comic_prompts  # noqa: E402
+import render_comic_reel  # noqa: E402
+
+
+class TestComicStory2D(unittest.TestCase):
+    def test_comic_schema_template_and_catalog_style(self) -> None:
+        sb = common.load_json(REPO_ROOT / "templates" / "comic_story_exemplo.json")
+        self.assertEqual(common.validate_against_schema(sb, "comic_storyboard.schema.json"), [])
+        self.assertGreaterEqual(len(sb["scenes"]), 5)
+
+        catalog = common.load_json(REPO_ROOT / "assets" / "styles" / "paletas_e_estilos.json")
+        self.assertIn("comic_story_2d", [s["id"] for s in catalog["styles"]])
+
+    def test_comic_prompt_pack_and_loopback_guard(self) -> None:
+        sb = common.load_json(REPO_ROOT / "templates" / "comic_story_exemplo.json")
+        pack = build_comic_prompts.build_prompt_pack(sb)
+        self.assertEqual(pack["scene_count"], len(sb["scenes"]))
+        self.assertIn("Dona Marta", pack["prompts"][1]["positive_prompt"])
+        md = build_comic_prompts.render_prompts_markdown(pack)
+        self.assertIn("prompts", md.lower())
+
+        self.assertTrue(build_comic_prompts.is_local_url("http://127.0.0.1:8188"))
+        self.assertTrue(build_comic_prompts.is_local_url("http://localhost:8188"))
+        self.assertFalse(build_comic_prompts.is_local_url("https://example.com/api"))
+        with self.assertRaises(PermissionError):
+            build_comic_prompts.dispatch_local_comfyui(
+                "https://example.com", REPO_ROOT / "templates" / "comic_story_exemplo.json", pack
+            )
+
+    def test_comic_cover_ass_and_zoompan_motions(self) -> None:
+        ass = build_comic_cover.build_comic_cover_ass("Nem Perdeu", "O Fôlego!", onomatopoeia="VUUUSH!")
+        self.assertIn("NEM PERDEU", ass)
+        self.assertIn("O FÔLEGO!", ass)
+        self.assertIn("VUUUSH!", ass)
+        self.assertIn("CoverAccent", ass)
+
+        for motion in ("zoom_in", "zoom_out", "pan_left", "pan_right", "punch_shake", "hold_breathe"):
+            z, x, y = render_comic_reel.build_zoompan_expr(motion, 90)
+            self.assertTrue(z and x and y)
+
+    def test_render_comic_reel_dry_run(self) -> None:
+        sb_path = REPO_ROOT / "templates" / "comic_story_exemplo.json"
+        plan = render_comic_reel.render_storyboard(sb_path, REPO_ROOT / "out" / "dry.mp4", dry_run=True)
+        self.assertEqual(plan["width"], 1080)
+        self.assertEqual(plan["height"], 1920)
+        self.assertGreater(plan["total_duration_sec"], 10.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -183,12 +183,25 @@ python scripts/waveform_plot.py work/suez/audio/mix_final.wav --sfx-map work/sue
 ```
 Estilos e paletas curadas ficam em [`assets/styles/paletas_e_estilos.json`](assets/styles/paletas_e_estilos.json) e roteiros longos seguem [`templates/youtube_longo_exemplo.json`](templates/youtube_longo_exemplo.json).
 
+### 7. Modo Comic / Storytelling 2D (v2.1 — sem APIs pagas)
+```bash
+# 1) Gerar pacote de prompts consistentes (para sua própria IA, SVG ou ComfyUI local)
+python scripts/build_comic_prompts.py templates/comic_story_exemplo.json --out-dir work/comic_prompts
+
+# 2) Gerar capa bold itálica com contorno grosso (100% FFmpeg + libass)
+python scripts/build_comic_cover.py --top "NEM PERDEU" --accent "O FÔLEGO!" --out work/capa_comic.png
+
+# 3) Renderizar Reel 9:16 em 2.5D (paralaxe bg/fg, panel_image ou fallback procedural)
+python scripts/render_comic_reel.py templates/comic_story_exemplo.json \
+  --audio work/comic_audio.wav --out out/comic_reel.mp4 --cover-out out/capa_final.png
+```
+
 ---
 
 ## Como usar como Plugin (Claude Code / Codex)
 
 - O repositório inclui `.claude-plugin/marketplace.json` e `plugins/video-forge-ai/.claude-plugin/plugin.json` com wrappers em `plugins/video-forge-ai/bin/` (bash + `.cmd`).
-- As 12 skills seguem o padrão aberto `SKILL.md` em `skills/`, e a orquestração dos subagentes está documentada em [`AGENTS.md`](AGENTS.md).
+- As 13 skills seguem o padrão aberto `SKILL.md` em `skills/`, e a orquestração dos subagentes (incluindo o roteador por tipo de vídeo) está documentada em [`AGENTS.md`](AGENTS.md).
 
 ## Estrutura e Documentação
 
