@@ -1,0 +1,278 @@
+{
+  "project_id": "canal-de-suez-193km",
+  "title": "O Atalho de 193 km",
+  "subtitle": "CANAL DE SUEZ",
+  "closing_title": "POR QUE AINDA DEPENDEMOS DELE?",
+  "format": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "stop_motion_fps": 14,
+  "duration_sec": 37.8,
+  "target_lufs": -14.0,
+  "easing": [0.82, 0.0, 0.3, 1.0],
+  "show_vector_borders": true,
+  "palette": {
+    "paper": "#F4F0E8",
+    "paper_alt": "#EAE5D8",
+    "ink": "#29292B",
+    "accent": "#E5D64B",
+    "alert": "#C94850"
+  },
+  "safe_zone": {
+    "margin_x": 96,
+    "progress_y": 96,
+    "caption_y": 1345,
+    "credits_y": 1618,
+    "bottom_limit": 1660
+  },
+  "voice": {
+    "name": "pt-BR-AntonioNeural",
+    "rate": "+6%",
+    "pitch": "-2Hz"
+  },
+  "cutouts": [
+    { "id": "cut_ship_bw", "source": "fotos/suez_ship_desert.jpg", "style": "bw", "border": 18, "jag": 5.2, "credit": "Aah-Yeah (CC BY 2.0)" },
+    { "id": "cut_1869_bw", "source": "fotos/suez_1869_portsaid.jpg", "style": "sepia", "border": 18, "jag": 5.0, "credit": "Domínio Público (1869)" },
+    { "id": "cut_carte_1869", "source": "fotos/suez_carte_1869.jpg", "style": "vintage_map", "border": 20, "jag": 5.5, "credit": "Domínio Público (1869)" },
+    { "id": "cut_ever_given", "source": "fotos/ever_given_iss.jpg", "style": "sat", "border": 16, "jag": 5.0, "credit": "NASA / ISS" },
+    { "id": "cut_landsat", "source": "fotos/suez_traffic_landsat.jpg", "style": "sat", "border": 16, "jag": 5.0, "credit": "NASA Earth Observatory / USGS" }
+  ],
+  "routes": [
+    {
+      "id": "canal_main",
+      "scenes": ["s1", "s2", "s5", "s6"],
+      "color": "#E5D64B",
+      "width": 10,
+      "dashed": false,
+      "draw_progress": true,
+      "coords": [
+        [32.31, 31.27],
+        [32.33, 30.98],
+        [32.31, 30.60],
+        [32.42, 30.36],
+        [32.56, 30.12],
+        [32.55, 29.96]
+      ]
+    },
+    {
+      "id": "route_suez",
+      "scenes": ["s4"],
+      "color": "#E5D64B",
+      "width": 8,
+      "dashed": false,
+      "draw_progress": true,
+      "label": "VIA SUEZ · ~13.300 KM",
+      "moving_markers": 2,
+      "marker_color": "#E5D64B",
+      "coords": [
+        [-0.12, 51.5],
+        [-5.6, 35.9],
+        [16.0, 34.0],
+        [32.31, 31.27],
+        [32.55, 29.96],
+        [43.4, 12.6],
+        [58.0, 16.5],
+        [72.87, 19.07]
+      ]
+    },
+    {
+      "id": "route_cape",
+      "scenes": ["s4"],
+      "color": "#C94850",
+      "width": 7,
+      "dashed": true,
+      "draw_progress": true,
+      "label": "CABO · ~22.800 KM",
+      "moving_markers": 1,
+      "marker_color": "#C94850",
+      "coords": [
+        [-0.12, 51.5],
+        [-10.0, 38.0],
+        [-18.0, 15.0],
+        [-4.0, -5.0],
+        [12.0, -24.0],
+        [18.4, -34.4],
+        [32.0, -30.0],
+        [45.0, -10.0],
+        [60.0, 6.0],
+        [72.87, 19.07]
+      ]
+    },
+    {
+      "id": "canal_convoy",
+      "scenes": ["s5"],
+      "color": "#E5D64B",
+      "width": 6,
+      "dashed": false,
+      "draw_progress": false,
+      "moving_markers": 14,
+      "marker_color": "#F4F0E8",
+      "marker_size": 7,
+      "coords": [
+        [32.31, 31.27],
+        [32.33, 30.98],
+        [32.31, 30.60],
+        [32.42, 30.36],
+        [32.56, 30.12],
+        [32.55, 29.96]
+      ]
+    },
+    {
+      "id": "global_arcs_east",
+      "scenes": ["s7"],
+      "color": "#E5D64B",
+      "width": 4,
+      "dashed": true,
+      "draw_progress": true,
+      "coords": [[32.4, 30.6], [46.0, 22.0], [64.0, 18.0], [74.0, 19.0]]
+    },
+    {
+      "id": "global_arcs_west",
+      "scenes": ["s7"],
+      "color": "#E5D64B",
+      "width": 4,
+      "dashed": true,
+      "draw_progress": true,
+      "coords": [[32.4, 30.6], [18.0, 35.0], [2.0, 37.0], [-10.0, 42.0]]
+    }
+  ],
+  "scenes": [
+    {
+      "id": "s1",
+      "start": 0.0,
+      "end": 4.7,
+      "grade": "neutral",
+      "paper_opacity": 0.34,
+      "camera": { "lng": 32.35, "lat": 30.82, "zoom_from": 5.5, "zoom_to": 6.18, "pitch": 0, "bearing": 0 },
+      "show_opening_title": true,
+      "highlight_words": ["deserto"],
+      "cutouts": [
+        { "id": "cut_ship_bw", "start": 2.3, "end": 4.65, "top": 620, "left": 540, "width": 560, "rotate": -2.2, "tag": "SUEZ · FOTO REAL", "tape": true }
+      ]
+    },
+    {
+      "id": "s2",
+      "start": 4.7,
+      "end": 10.1,
+      "grade": "warm",
+      "paper_opacity": 0.32,
+      "camera": { "lng": 32.42, "lat": 30.58, "zoom_from": 8.1, "zoom_to": 8.42, "pitch": 18, "bearing": 0 },
+      "card": "193 KM",
+      "card_top": 310,
+      "highlight_words": ["193", "gargalo"],
+      "rings": [
+        { "lng": 32.56, "lat": 30.12, "radius": 88, "color": "#C94850", "start_offset": 1.6, "pulse": false }
+      ]
+    },
+    {
+      "id": "s3",
+      "start": 10.1,
+      "end": 15.1,
+      "grade": "sepia",
+      "paper_opacity": 0.5,
+      "camera": { "lng": 32.34, "lat": 30.92, "zoom_from": 7.3, "zoom_to": 7.55, "pitch": 0, "bearing": 0 },
+      "card": "1869",
+      "card_top": 270,
+      "highlight_words": ["1869"],
+      "cutouts": [
+        { "id": "cut_carte_1869", "start": 10.45, "end": 15.05, "top": 520, "left": 380, "width": 520, "rotate": -3.2, "tag": "CARTA · 1869", "tape": true },
+        { "id": "cut_1869_bw", "start": 11.4, "end": 15.05, "top": 780, "left": 680, "width": 490, "rotate": 2.6, "tag": "PORT SAID", "tape": true }
+      ]
+    },
+    {
+      "id": "s4",
+      "start": 15.1,
+      "end": 21.85,
+      "grade": "neutral",
+      "paper_opacity": 0.30,
+      "camera": { "lng": 27.5, "lat": 6.0, "zoom_from": 2.28, "zoom_to": 2.34, "pitch": 0, "bearing": 0 },
+      "card": "−7.000+ KM",
+      "card_top": 280,
+      "highlight_words": ["7.000"]
+    },
+    {
+      "id": "s5",
+      "start": 21.85,
+      "end": 25.95,
+      "grade": "warm",
+      "paper_opacity": 0.30,
+      "camera": { "lng": 32.44, "lat": 30.56, "zoom_from": 7.55, "zoom_to": 7.82, "pitch": 14, "bearing": 0 },
+      "card": "12%",
+      "card_sub": "DO COMÉRCIO MARÍTIMO MUNDIAL",
+      "card_top": 340,
+      "highlight_words": ["12%"]
+    },
+    {
+      "id": "s6",
+      "start": 25.95,
+      "end": 32.3,
+      "grade": "dark_crisis",
+      "paper_opacity": 0.28,
+      "camera": { "lng": 32.56, "lat": 30.12, "zoom_from": 9.15, "zoom_to": 9.35, "pitch": 18, "bearing": 0 },
+      "card": "6 DIAS TRAVADO",
+      "card_sub": "~400 EMBARCAÇÕES RETIDAS",
+      "card_top": 1150,
+      "card_variant": "alert",
+      "highlight_words": ["2021", "400"],
+      "rings": [
+        { "lng": 32.56, "lat": 30.12, "radius": 96, "color": "#C94850", "start_offset": 0.3, "pulse": true }
+      ],
+      "swap_flash_at": 29.55,
+      "cutouts": [
+        { "id": "cut_ever_given", "start": 27.95, "end": 29.55, "top": 490, "left": 540, "width": 560, "rotate": -1.8, "tag": "NASA · ISS (2021)", "tape": true },
+        { "id": "cut_landsat", "start": 29.55, "end": 32.25, "top": 480, "left": 540, "width": 585, "rotate": 1.4, "tag": "LANDSAT 8 · FILA", "tape": true }
+      ]
+    },
+    {
+      "id": "s7",
+      "start": 32.3,
+      "end": 37.8,
+      "grade": "dark_crisis",
+      "paper_opacity": 0.32,
+      "camera": { "lng": 30.5, "lat": 28.8, "zoom_from": 4.25, "zoom_to": 4.55, "pitch": 0, "bearing": 0 },
+      "show_closing_title": true,
+      "highlight_words": ["trava"],
+      "rings": [
+        { "lng": 32.42, "lat": 30.58, "radius": 72, "color": "#C94850", "start_offset": 0.1, "pulse": true }
+      ]
+    }
+  ],
+  "labels": [
+    { "text": "ÁFRICA", "lng": 29.8, "lat": 28.9, "scene": "s1" },
+    { "text": "ÁSIA", "lng": 34.4, "lat": 31.2, "scene": "s1" },
+    { "text": "LONDRES", "lng": -0.12, "lat": 51.5, "scene": "s4" },
+    { "text": "MUMBAI", "lng": 72.87, "lat": 19.07, "scene": "s4" }
+  ],
+  "canal_line": [
+    [32.31, 31.27],
+    [32.33, 30.98],
+    [32.31, 30.60],
+    [32.42, 30.36],
+    [32.56, 30.12],
+    [32.55, 29.96]
+  ],
+  "audio_bed": {
+    "bpm": 92,
+    "rms_dbfs": -37.5,
+    "tension_window": [26.0, 32.6],
+    "tick_window": [26.32, 32.0]
+  },
+  "sfx_events": [
+    { "time": 2.35, "type": "paper_land", "gain_db": -22.5, "note": "Recorte navio pousando" },
+    { "time": 3.25, "type": "marker", "gain_db": -23.0, "note": "Marca-texto 'deserto'" },
+    { "time": 4.88, "type": "whoosh", "gain_db": -24.0, "note": "Zoom no canal" },
+    { "time": 6.08, "type": "sub_hit", "gain_db": -20.5, "note": "Ênfase 193 km" },
+    { "time": 10.65, "type": "paper_land", "gain_db": -22.0, "note": "Carta histórica 1869" },
+    { "time": 11.45, "type": "paper_land", "gain_db": -23.0, "note": "Foto Port Said" },
+    { "time": 15.1, "type": "whoosh_long", "gain_db": -23.5, "note": "Afastamento Europa–África–Ásia" },
+    { "time": 23.0, "type": "sub_hit", "gain_db": -21.0, "note": "Card 12%" },
+    { "time": 26.28, "type": "sub_hit", "gain_db": -20.0, "note": "Impacto 2021" },
+    { "time": 27.45, "type": "horn_distant", "gain_db": -24.5, "note": "Buzina distante de cargueiro" },
+    { "time": 27.95, "type": "paper_land", "gain_db": -22.5, "note": "Foto ISS" },
+    { "time": 29.55, "type": "chalk", "gain_db": -26.0, "note": "Swap flash Landsat" },
+    { "time": 31.05, "type": "click", "gain_db": -25.5, "note": "Card 6 dias" },
+    { "time": 33.22, "type": "sub_hit", "gain_db": -21.5, "note": "Pergunta final 'trava'" }
+  ],
+  "credits_line": "Imagens: NASA / USGS / Wikimedia (Aah-Yeah, CC BY 2.0) · Mapa: Esri / OpenStreetMap"
+}

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://video-forge-ai.local/schemas/schedule_queue.schema.json",
+  "title": "Fila de Agendamento e Publicação",
+  "type": "object",
+  "required": ["schema_version", "timezone", "default_mode", "items"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "timezone": { "type": "string", "default": "America/Bahia" },
+    "default_mode": { "type": "string", "enum": ["local_only", "draft", "scheduled"] },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "media_path", "platform", "mode", "status", "scheduled_for"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string", "maxLength": 150 },
+          "description": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "media_path": { "type": "string" },
+          "platform": { "type": "string", "enum": ["youtube", "tiktok", "instagram"] },
+          "format": { "type": "string", "enum": ["9:16", "16:9"] },
+          "mode": { "type": "string", "enum": ["local_only", "draft", "scheduled"] },
+          "status": { "type": "string", "enum": ["queued", "awaiting_gate", "draft_saved", "scheduled", "published", "failed"] },
+          "scheduled_for": { "type": "string" },
+          "gate_approved_by_user": { "type": "boolean" },
+          "chapters_path": { "type": ["string", "null"] },
+          "external_post_id": { "type": ["string", "null"] },
+          "created_at": { "type": "string" }
+        }
+      }
+    }
+  }
+}

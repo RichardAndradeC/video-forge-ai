@@ -1,0 +1,93 @@
+{
+  "schema_version": "1.0.0",
+  "title": "O Último Turno",
+  "episode": 1,
+  "format": "9:16",
+  "target_duration_sec": 42,
+  "character_bible_ref": "templates/character_bible_exemplo.json",
+  "arc": {
+    "hook": "Henrique chega tarde pedindo para Camila apagar o registro da câmera antes que a polícia veja.",
+    "conflict": "Camila descobre que o carro batido que acabou de consertar pertence ao irmão dela.",
+    "escalation": "Henrique coloca um envelope pardo sobre a bancada tentando comprar o silêncio.",
+    "twist_or_climax": "Camila já subiu o backup da câmera na nuvem cinco minutos antes.",
+    "cliffhanger": "O celular dela toca na bancada: é o irmão ligando do hospital."
+  },
+  "scenes": [
+    {
+      "scene_id": "s01",
+      "location_id": "oficina",
+      "duration_sec": 9,
+      "continuity_mode": "opening",
+      "camera_direction": "Plano médio fechado em 9:16, leve aproximação (dolly in) enquanto Camila limpa as mãos.",
+      "acting_notes": "Camila seca as mãos com pano, pausa ao ouvir a porta de enrolar e ergue o olhar sem sorrir.",
+      "visual_prompt": "Realismo cinematográfico 35mm, oficina brasileira à noite com chuva lá fora, mulher negra de macacão azul-marinho sob luz quente de tungstênio encarando homem tenso de camisa branca amassada.",
+      "dialogue": [
+        {
+          "character_id": "henrique",
+          "line": "Camila... diz que você ainda não fechou o sistema.",
+          "emotion": "urgente, tentando controlar a respiração",
+          "subtext": "Preciso apagar uma prova agora.",
+          "pause_after_sec": 0.6
+        },
+        {
+          "character_id": "camila",
+          "line": "São onze da noite, Henrique. Que pressa é essa?",
+          "emotion": "desconfiada, calma perigosa",
+          "subtext": "Eu já sei que algo está errado.",
+          "pause_after_sec": 0.4
+        }
+      ],
+      "sfx_cues": [
+        { "type": "room_tone", "at_sec": 0.0, "note": "Chuva contínua + zumbido fluorescente" },
+        { "type": "foley", "at_sec": 0.5, "note": "Passos apressados no concreto molhado" }
+      ],
+      "audio_transition": "l_cut"
+    },
+    {
+      "scene_id": "s02",
+      "location_id": "oficina",
+      "duration_sec": 11,
+      "continuity_mode": "chain_last_frame",
+      "camera_direction": "Continuação direta do último frame limpo da s01, câmera desliza para revelar o envelope pardo sobre a bancada.",
+      "acting_notes": "Henrique empurra o envelope devagar com dois dedos, evita contato visual por 1 segundo e depois encara Camila.",
+      "visual_prompt": "Continuação fiel da cena anterior (mesma roupa, luz quente e chuva). Homem empurra envelope pardo sobre bancada de metal com marcas de óleo.",
+      "dialogue": [
+        {
+          "character_id": "henrique",
+          "line": "Apaga a câmera da rua. Só isso.",
+          "emotion": "baixo, tenso",
+          "subtext": "Não faça perguntas.",
+          "pause_after_sec": 0.8
+        }
+      ],
+      "sfx_cues": [
+        { "type": "foley", "at_sec": 1.2, "note": "Envelope deslizando no metal" },
+        { "type": "drone", "at_sec": 2.0, "note": "Subgrave discreto entrando" }
+      ],
+      "audio_transition": "j_cut"
+    },
+    {
+      "scene_id": "s03",
+      "location_id": "oficina",
+      "duration_sec": 12,
+      "continuity_mode": "intentional_cut_angle",
+      "camera_direction": "Contraplano fechado no rosto de Camila (corte intencional de ângulo para impacto emocional).",
+      "acting_notes": "Microexpressão de choque contido; mandíbula trava; ela olha para o celular sobre a bancada.",
+      "visual_prompt": "Close-up cinematográfico em mulher negra de macacão azul-marinho sob luz quente lateral, fundo desfocado da oficina chuvosa, expressão de descoberta e raiva fria.",
+      "dialogue": [
+        {
+          "character_id": "camila",
+          "line": "Aquele farol quebrado... era do carro do meu irmão.",
+          "emotion": "voz embargada mas firme",
+          "subtext": "Você acabou de cruzar um limite sem volta.",
+          "pause_after_sec": 1.0
+        }
+      ],
+      "sfx_cues": [
+        { "type": "silence", "at_sec": 3.5, "note": "Pausa dramática de 0.8s cortando o drone" },
+        { "type": "impact", "at_sec": 4.4, "note": "Sub-hit grave na revelação" }
+      ],
+      "audio_transition": "hard"
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://video-forge-ai.local/schemas/youtube_long_script.schema.json",
+  "title": "Roteiro para YouTube Longo (16:9)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "working_title",
+    "audience",
+    "central_angle",
+    "title_options",
+    "thumbnail_concept",
+    "opening_30s",
+    "blocks",
+    "closing",
+    "target_duration_min"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "working_title": { "type": "string" },
+    "audience": { "type": "string" },
+    "central_angle": { "type": "string" },
+    "target_duration_min": { "type": "number", "minimum": 2 },
+    "title_options": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["text", "trigger"],
+        "properties": {
+          "text": { "type": "string", "maxLength": 100 },
+          "trigger": { "type": "string" }
+        }
+      }
+    },
+    "thumbnail_concept": {
+      "type": "object",
+      "required": ["focal_subject", "overlay_text", "contrast_palette", "composition"],
+      "properties": {
+        "focal_subject": { "type": "string" },
+        "overlay_text": { "type": "string", "maxLength": 40 },
+        "contrast_palette": { "type": "string" },
+        "composition": { "type": "string" }
+      }
+    },
+    "opening_30s": {
+      "type": "object",
+      "required": ["hook_line", "visual_proof", "open_loop"],
+      "properties": {
+        "hook_line": { "type": "string" },
+        "visual_proof": { "type": "string" },
+        "open_loop": { "type": "string" }
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["id", "chapter_title", "goal", "target_sec", "micro_hook", "narration_outline", "visual_assets"],
+        "properties": {
+          "id": { "type": "string" },
+          "chapter_title": { "type": "string" },
+          "goal": { "type": "string" },
+          "target_sec": { "type": "number", "minimum": 15 },
+          "micro_hook": { "type": "string" },
+          "narration_outline": { "type": "string" },
+          "visual_assets": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "closing": {
+      "type": "object",
+      "required": ["payoff", "next_video_bridge", "natural_cta"],
+      "properties": {
+        "payoff": { "type": "string" },
+        "next_video_bridge": { "type": "string" },
+        "natural_cta": { "type": "string" }
+      }
+    },
+    "short_cut_candidates": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

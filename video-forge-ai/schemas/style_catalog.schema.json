@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://video-forge-ai.local/schemas/style_catalog.schema.json",
+  "title": "Catálogo de Estilos Visuais e Paletas",
+  "type": "object",
+  "required": ["schema_version", "styles"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "styles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "best_for", "palette", "typography", "motion", "texture", "grade_default"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+          "name": { "type": "string" },
+          "best_for": { "type": "string" },
+          "palette": {
+            "type": "object",
+            "required": ["paper", "paper_alt", "ink", "accent", "alert"],
+            "properties": {
+              "paper": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+              "paper_alt": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+              "ink": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+              "accent": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+              "alert": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+            }
+          },
+          "typography": {
+            "type": "object",
+            "required": ["display", "body", "mono"],
+            "properties": {
+              "display": { "type": "string" },
+              "body": { "type": "string" },
+              "mono": { "type": "string" }
+            }
+          },
+          "motion": {
+            "type": "object",
+            "required": ["fps", "stop_motion_fps", "easing"],
+            "properties": {
+              "fps": { "type": "integer", "minimum": 24, "maximum": 60 },
+              "stop_motion_fps": { "type": "integer", "minimum": 8, "maximum": 30 },
+              "easing": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 }
+            }
+          },
+          "texture": {
+            "type": "object",
+            "required": ["paper_opacity", "grain_opacity", "cutout_style"],
+            "properties": {
+              "paper_opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+              "grain_opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+              "cutout_style": { "type": "string", "enum": ["bw", "sepia", "vintage_map", "sat"] }
+            }
+          },
+          "grade_default": { "type": "string", "enum": ["neutral", "warm", "sepia", "dark_crisis"] },
+          "design_notes": { "type": "string" }
+        }
+      }
+    }
+  }
+}

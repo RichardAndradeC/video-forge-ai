@@ -1,0 +1,21 @@
+# Força fins de linha LF para que scripts shell funcionem no Git Bash (Windows)
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.html text eol=lf
+plugins/video-forge-ai/bin/* text eol=lf
+plugins/video-forge-ai/bin/*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.mp4 binary
+*.mov binary
+*.wav binary
+*.mp3 binary

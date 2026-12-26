@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1080, height=1920, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>video-forge-ai · Cena Documental de Mapa (Avançada)</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=Inter:wght@500;700;800;900&family=Oswald:wght@500;600;700&family=Playfair+Display:ital,wght@0,700;0,800;1,700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --paper: #F4F0E8;
+      --paper-alt: #EAE5D8;
+      --ink: #29292B;
+      --accent: #E5D64B;
+      --alert: #C94850;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 1080px; height: 1920px; overflow: hidden; background: #1E262E; font-family: 'Inter', sans-serif; }
+    #stage { position: relative; width: 1080px; height: 1920px; overflow: hidden; }
+    #map { position: absolute; inset: 0; width: 1080px; height: 1920px; }
+    #grade { position: absolute; inset: 0; pointer-events: none; }
+    #paper-layer {
+      position: absolute; inset: 0; pointer-events: none;
+      background-size: cover; mix-blend-mode: multiply; opacity: 0.34;
+    }
+    #grain-layer {
+      position: absolute; inset: 0; pointer-events: none;
+      background-size: cover; mix-blend-mode: soft-light; opacity: 0.16;
+    }
+    #vignette {
+      position: absolute; inset: 0; pointer-events: none;
+      background: radial-gradient(circle at 50% 45%, rgba(0,0,0,0) 42%, rgba(0,0,0,0.48) 100%);
+    }
+    #overlay-svg { position: absolute; inset: 0; width: 1080px; height: 1920px; pointer-events: none; }
+    #labels-layer, #cutouts-layer { position: absolute; inset: 0; pointer-events: none; }
+    .map-label {
+      position: absolute; transform: translate(-50%, -50%);
+      font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 26px;
+      letter-spacing: 0.18em; color: var(--paper); text-shadow: 0 3px 12px rgba(0,0,0,0.85);
+      background: rgba(41, 41, 43, 0.78); padding: 6px 14px; border: 2px solid var(--paper);
+      white-space: nowrap;
+    }
+    .cutout-card {
+      position: absolute;
+      transform-origin: center center;
+      filter: drop-shadow(0 20px 30px rgba(0,0,0,0.5));
+    }
+    .cutout-card img.photo { width: 100%; height: auto; display: block; }
+    .cutout-card img.tape {
+      position: absolute; top: -22px; left: 50%; width: 170px; height: auto;
+      transform: translateX(-50%) rotate(-3deg); opacity: 0.92;
+    }
+    .cutout-tag {
+      position: absolute; bottom: -16px; left: 16px;
+      background: var(--ink); color: var(--paper);
+      font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 19px;
+      letter-spacing: 0.1em; padding: 6px 12px; border: 2px solid var(--paper);
+      white-space: nowrap;
+    }
+    #swap-flash {
+      position: absolute; inset: 0; pointer-events: none;
+      background: rgba(244, 240, 232, 0.92); opacity: 0;
+    }
+    #progress-bar-bg {
+      position: absolute; left: 96px; right: 96px; top: 96px; height: 6px;
+      background: rgba(244,240,232,0.35);
+    }
+    #progress-bar-fill { height: 100%; width: 0%; background: var(--accent); }
+    #hero-title {
+      position: absolute; left: 96px; right: 96px; top: 248px;
+      font-family: 'Oswald', sans-serif; font-weight: 700; font-size: 92px;
+      line-height: 1.12; text-transform: uppercase; color: var(--paper);
+      text-shadow: 0 8px 28px rgba(0,0,0,0.72); text-align: center;
+    }
+    #hero-subtitle {
+      display: block; margin-bottom: 14px;
+      font-family: 'IBM Plex Mono', monospace; font-size: 26px; font-weight: 700;
+      letter-spacing: 0.24em; color: var(--accent); line-height: 1.2;
+    }
+    #stat-card {
+      position: absolute; left: 50%; top: 320px; transform: translateX(-50%);
+      background: var(--paper); color: var(--ink); border: 4px solid var(--ink);
+      padding: 18px 34px; box-shadow: 10px 12px 0 rgba(0,0,0,0.38);
+      font-family: 'Oswald', sans-serif; font-weight: 700; font-size: 76px;
+      line-height: 1.06; letter-spacing: 0.02em; text-align: center; opacity: 0;
+      white-space: nowrap;
+    }
+    #stat-card.alert {
+      background: var(--alert); color: var(--paper); border-color: var(--paper);
+    }
+    #stat-sub {
+      display: block; margin-top: 6px;
+      font-family: 'IBM Plex Mono', monospace; font-size: 20px; font-weight: 700;
+      letter-spacing: 0.14em; line-height: 1.2;
+    }
+    #caption-box {
+      position: absolute; left: 96px; right: 96px; top: 1345px;
+      text-align: center; font-family: 'Inter', sans-serif; font-weight: 900;
+      font-size: 56px; line-height: 1.18; color: var(--paper);
+      text-shadow: 0 4px 16px rgba(0,0,0,0.88), 0 0 4px rgba(0,0,0,0.96);
+    }
+    .hl {
+      background: var(--accent); color: var(--ink); padding: 0 10px;
+      text-shadow: none; display: inline-block; transform: rotate(-0.8deg);
+    }
+    .hl-alert {
+      background: var(--alert); color: var(--paper); padding: 0 10px;
+      text-shadow: none; display: inline-block; transform: rotate(0.6deg);
+    }
+    #credits {
+      position: absolute; left: 96px; right: 96px; top: 1618px;
+      text-align: center; font-family: 'IBM Plex Mono', monospace; font-size: 18px;
+      color: rgba(244,240,232,0.84); text-shadow: 0 2px 6px rgba(0,0,0,0.92);
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="map"></div>
+    <div id="grade"></div>
+    <div id="paper-layer"></div>
+    <div id="grain-layer"></div>
+    <div id="vignette"></div>
+    <svg id="overlay-svg" viewBox="0 0 1080 1920"></svg>
+    <div id="labels-layer"></div>
+    <div id="cutouts-layer"></div>
+    <div id="progress-bar-bg"><div id="progress-bar-fill"></div></div>
+    <div id="hero-title"></div>
+    <div id="stat-card"></div>
+    <div id="caption-box"></div>
+    <div id="credits"></div>
+    <div id="swap-flash"></div>
+  </div>
+  <script>
+    // Injetado automaticamente por scripts/render_map_short.py
+    const CFG = window.__CONFIG__ || {
+      project: {
+        title: "O ATALHO DE 193 KM",
+        subtitle: "CANAL DE SUEZ",
+        closing_title: "POR QUE AINDA DEPENDEMOS DELE?",
+        duration_sec: 37.8,
+        stop_motion_fps: 14,
+        show_vector_borders: true,
+        palette: { paper: "#F4F0E8", ink: "#29292B", accent: "#E5D64B", alert: "#C94850" },
+        scenes: [],
+        routes: [],
+        labels: [],
+        canal_line: [[32.31, 31.27], [32.55, 29.96]],
+        credits_line: "Mapa: Esri / OpenStreetMap"
+      },
+      words: [],
+      assetsBase: "./assets"
+    };
+
+    const P = CFG.project;
+    const PAL = P.palette || { paper: "#F4F0E8", ink: "#29292B", accent: "#E5D64B", alert: "#C94850" };
+    document.documentElement.style.setProperty("--paper", PAL.paper);
+    document.documentElement.style.setProperty("--ink", PAL.ink);
+    document.documentElement.style.setProperty("--accent", PAL.accent);
+    document.documentElement.style.setProperty("--alert", PAL.alert);
+
+    document.getElementById("paper-layer").style.backgroundImage = `url('${CFG.assetsBase}/paper_texture.png')`;
+    document.getElementById("credits").textContent = P.credits_line || "";
+
+    function cubicBezierY(t, p1x = 0.82, p1y = 0, p2x = 0.3, p2y = 1) {
+      const xTarget = Math.max(0, Math.min(1, t));
+      let u = xTarget;
+      for (let i = 0; i < 6; i++) {
+        const x = 3 * (1 - u) * (1 - u) * u * p1x + 3 * (1 - u) * u * u * p2x + u * u * u;
+        const dx = 3 * (1 - u) * (1 - u) * p1x + 6 * (1 - u) * u * (p2x - p1x) + 3 * u * u * (1 - p2x);
+        if (Math.abs(dx) < 1e-5) break;
+        u = Math.max(0, Math.min(1, u - (x - xTarget) / dx));
+      }
+      return 3 * (1 - u) * (1 - u) * u * p1y + 3 * (1 - u) * u * u * p2y + u * u * u;
+    }
+
+    // Remove labels nativos (evita texto RTL invertido ou em inglês) e filtra fronteiras marítimas
+    const mapSources = {
+      esri: {
+        type: "raster",
+        tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+        tileSize: 256,
+        maxzoom: 16
+      }
+    };
+    const mapLayers = [
+      { id: "bg", type: "background", paint: { "background-color": "#1E262E" } },
+      { id: "sat", type: "raster", source: "esri", paint: { "raster-saturation": -0.22, "raster-contrast": 0.1 } }
+    ];
+    if (P.show_vector_borders !== false) {
+      mapSources.openfreemap = {
+        type: "vector",
+        url: "https://tiles.openfreemap.org/planet"
+      };
+      mapLayers.push({
+        id: "land-borders",
+        type: "line",
+        source: "openfreemap",
+        "source-layer": "boundary",
+        filter: ["all", ["==", "admin_level", 2], ["!=", "maritime", 1]],
+        paint: {
+          "line-color": "rgba(244, 240, 232, 0.55)",
+          "line-width": 1.6,
+          "line-dasharray": [4, 3]
+        }
+      });
+    }
+
+    const map = new maplibregl.Map({
+      container: "map",
+      style: { version: 8, sources: mapSources, layers: mapLayers },
+      center: [32.35, 30.82],
+      zoom: 5.5,
+      interactive: false,
+      attributionControl: false,
+      fadeDuration: 0
+    });
+
+    function activeScene(t) {
+      for (const s of P.scenes || []) {
+        if (t >= s.start && t < s.end) return s;
+      }
+      return (P.scenes && P.scenes[P.scenes.length - 1]) || {
+        id: "s1", start: 0, end: P.duration_sec || 37.8,
+        camera: { lng: 32.35, lat: 30.82, zoom_from: 5.5, zoom_to: 6.18, pitch: 0, bearing: 0 }
+      };
+    }
+
+    function applyColorGrade(grade) {
+      const el = document.getElementById("grade");
+      if (grade === "sepia") {
+        el.style.background = "linear-gradient(180deg, rgba(130,96,52,0.42), rgba(92,66,34,0.46))";
+      } else if (grade === "dark_crisis") {
+        el.style.background = "linear-gradient(180deg, rgba(22,22,26,0.52), rgba(40,18,22,0.56))";
+      } else if (grade === "warm") {
+        el.style.background = "rgba(180,148,88,0.16)";
+      } else {
+        el.style.background = "rgba(24,26,30,0.14)";
+      }
+    }
+
+    function polylinePointAt(pts, frac) {
+      if (pts.length < 2) return pts[0] || [0, 0];
+      let total = 0;
+      const lens = [];
+      for (let i = 1; i < pts.length; i++) {
+        const dx = pts[i][0] - pts[i - 1][0];
+        const dy = pts[i][1] - pts[i - 1][1];
+        const l = Math.hypot(dx, dy);
+        lens.push(l);
+        total += l;
+      }
+      let target = Math.max(0, Math.min(1, frac)) * total;
+      for (let i = 0; i < lens.length; i++) {
+        if (target <= lens[i] || i === lens.length - 1) {
+          const r = lens[i] > 1e-4 ? target / lens[i] : 0;
+          return [
+            pts[i][0] + (pts[i + 1][0] - pts[i][0]) * r,
+            pts[i][1] + (pts[i + 1][1] - pts[i][1]) * r
+          ];
+        }
+        target -= lens[i];
+      }
+      return pts[pts.length - 1];
+    }
+
+    function slicePolyline(pts, frac) {
+      if (frac >= 0.999) return pts;
+      if (frac <= 0.001 || pts.length < 2) return [];
+      const out = [pts[0]];
+      const steps = Math.max(2, Math.round(pts.length * 4 * frac));
+      for (let i = 1; i <= steps; i++) {
+        out.push(polylinePointAt(pts, (i / steps) * frac));
+      }
+      return out;
+    }
+
+    function buildCaptionGroups(words) {
+      const groups = [];
+      const size = 5;
+      for (let i = 0; i < words.length; i += size) {
+        const chunk = words.slice(i, i + size);
+        if (!chunk.length) continue;
+        groups.push({
+          start: chunk[0].start,
+          end: (words[i + size] ? words[i + size].start : chunk[chunk.length - 1].end + 0.35),
+          words: chunk
+        });
+      }
+      return groups;
+    }
+
+    const CAP_GROUPS = buildCaptionGroups(CFG.words || []);
+
+    window.prewarm = async function() {
+      await document.fonts.ready;
+      if (!map.loaded()) {
+        await new Promise(resolve => map.once("load", resolve));
+      }
+      for (const s of P.scenes || []) {
+        const c = s.camera;
+        map.jumpTo({ center: [c.lng, c.lat], zoom: c.zoom_from, pitch: c.pitch || 0, bearing: c.bearing || 0 });
+        await new Promise(r => setTimeout(r, 150));
+      }
+      return true;
+    };
+
+    window.renderAt = function(t) {
+      const dur = P.duration_sec || 37.8;
+      document.getElementById("progress-bar-fill").style.width = `${Math.max(0, Math.min(100, (t / dur) * 100)).toFixed(2)}%`;
+
+      // Cadência stop-motion ~14 fps para grão, papel e leve boil dos recortes
+      const smStep = Math.floor(t * (P.stop_motion_fps || 14));
+      document.getElementById("grain-layer").style.backgroundImage = `url('${CFG.assetsBase}/grain_${smStep % 3}.jpg')`;
+
+      const sc = activeScene(t);
+      const scDur = Math.max(0.01, sc.end - sc.start);
+      const localT = (t - sc.start) / scDur;
+      const eased = cubicBezierY(localT);
+      const c = sc.camera;
+      map.jumpTo({
+        center: [c.lng, c.lat],
+        zoom: c.zoom_from + (c.zoom_to - c.zoom_from) * eased,
+        pitch: c.pitch || 0,
+        bearing: c.bearing || 0
+      });
+
+      applyColorGrade(sc.grade || "neutral");
+      document.getElementById("paper-layer").style.opacity = String(sc.paper_opacity ?? 0.34);
+
+      // Flash suave de transição entre recortes (swap_flash_at)
+      const flashEl = document.getElementById("swap-flash");
+      if (typeof sc.swap_flash_at === "number") {
+        const dist = Math.abs(t - sc.swap_flash_at);
+        flashEl.style.opacity = dist < 0.14 ? String((1 - dist / 0.14) * 0.82) : "0";
+      } else {
+        flashEl.style.opacity = "0";
+      }
+
+      // Título de abertura / fecho com line-height folgado para acentos (Ô, Á, É)
+      const hero = document.getElementById("hero-title");
+      if (sc.show_opening_title && t < sc.start + 2.3) {
+        hero.style.top = "248px";
+        hero.style.lineHeight = "1.12";
+        hero.innerHTML = `${P.subtitle ? `<span id="hero-subtitle">${P.subtitle}</span>` : ""}${P.title || ""}`;
+        hero.style.opacity = "1";
+      } else if (sc.show_closing_title) {
+        hero.style.top = "270px";
+        hero.style.lineHeight = "1.14";
+        hero.textContent = P.closing_title || "";
+        hero.style.opacity = "1";
+      } else {
+        hero.style.opacity = "0";
+      }
+
+      // Card estatístico com boil leve
+      const card = document.getElementById("stat-card");
+      if (sc.card) {
+        card.className = sc.card_variant === "alert" ? "alert" : "";
+        card.style.top = `${sc.card_top || 320}px`;
+        card.innerHTML = `${sc.card}${sc.card_sub ? `<span id="stat-sub">${sc.card_sub}</span>` : ""}`;
+        card.style.opacity = "1";
+        card.style.transform = `translateX(-50%) rotate(${((smStep % 3) - 1) * 0.35}deg)`;
+      } else {
+        card.style.opacity = "0";
+      }
+
+      // SVG: rotas, comboios animados e anéis vermelhos desenhados à mão
+      const svg = document.getElementById("overlay-svg");
+      const svgParts = [];
+      const activeRoutes = (P.routes || []).filter(r => !r.scenes || r.scenes.includes(sc.id));
+      for (const r of activeRoutes) {
+        const projected = (r.coords || []).map(coord => {
+          const p = map.project(coord);
+          return [p.x, p.y];
+        });
+        const frac = r.draw_progress ? Math.min(1, localT * 1.45) : 1;
+        const drawn = slicePolyline(projected, frac);
+        if (drawn.length > 1) {
+          const ptsStr = drawn.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+          svgParts.push(
+            `<polyline points="${ptsStr}" fill="none" stroke="${r.color || PAL.accent}" stroke-width="${r.width || 8}" stroke-linecap="round" stroke-linejoin="round" ${r.dashed ? 'stroke-dasharray="18 14"' : ""} opacity="0.94" />`
+          );
+        }
+        const markers = r.moving_markers || 0;
+        const mColor = r.marker_color || PAL.paper;
+        const mSize = r.marker_size || 10;
+        for (let i = 0; i < markers; i++) {
+          const phase = ((t * 0.24) + (i / markers)) % 1;
+          const pt = polylinePointAt(projected, phase);
+          svgParts.push(
+            `<circle cx="${pt[0].toFixed(1)}" cy="${pt[1].toFixed(1)}" r="${mSize}" fill="${mColor}" stroke="${PAL.ink}" stroke-width="3" />`
+          );
+        }
+        if (r.label && drawn.length > 2) {
+          const mid = polylinePointAt(projected, 0.52);
+          svgParts.push(
+            `<g transform="translate(${mid[0].toFixed(1)},${(mid[1] - 26).toFixed(1)})">` +
+            `<rect x="-145" y="-22" width="290" height="36" fill="${PAL.ink}" stroke="${r.color || PAL.accent}" stroke-width="2" />` +
+            `<text x="0" y="3" text-anchor="middle" fill="${PAL.paper}" font-family="IBM Plex Mono" font-size="18" font-weight="700">${r.label}</text>` +
+            `</g>`
+          );
+        }
+      }
+
+      // Fallback simples se o projeto tiver só canal_line
+      if (!(P.routes && P.routes.length) && P.canal_line && P.canal_line.length > 1) {
+        const pts = P.canal_line.map(coord => {
+          const p = map.project(coord);
+          return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+        }).join(" ");
+        svgParts.push(`<polyline points="${pts}" fill="none" stroke="${PAL.accent}" stroke-width="10" stroke-linecap="round" opacity="0.92" />`);
+      }
+
+      // Anéis desenhados à mão e pulso vermelho
+      for (const ring of sc.rings || []) {
+        const ringT = t - (sc.start + (ring.start_offset || 0));
+        if (ringT < 0) continue;
+        const p = map.project([ring.lng, ring.lat]);
+        const rad = ring.radius || 84;
+        const circ = 2 * Math.PI * rad;
+        const drawFrac = Math.min(1, ringT / 0.55);
+        svgParts.push(
+          `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${rad}" fill="none" stroke="${ring.color || PAL.alert}" stroke-width="8" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${((1 - drawFrac) * circ).toFixed(1)}" stroke-linecap="round" transform="rotate(-90 ${p.x.toFixed(1)} ${p.y.toFixed(1)})" />`
+        );
+        if (ring.pulse) {
+          const pr = 18 + ((t * 1.4) % 1) * rad * 0.9;
+          const po = Math.max(0, 1 - ((t * 1.4) % 1));
+          svgParts.push(
+            `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${pr.toFixed(1)}" fill="none" stroke="${ring.color || PAL.alert}" stroke-width="4" opacity="${po.toFixed(2)}" />` +
+            `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="12" fill="${ring.color || PAL.alert}" />`
+          );
+        }
+      }
+      svg.innerHTML = svgParts.join("");
+
+      // Recortes estilo tesoura com fita crepe e boil ~14 fps
+      const cutoutsLayer = document.getElementById("cutouts-layer");
+      cutoutsLayer.innerHTML = "";
+      for (const co of sc.cutouts || []) {
+        if (t < co.start || t > co.end) continue;
+        const enterFrac = Math.min(1, (t - co.start) / 0.35);
+        const pop = cubicBezierY(enterFrac);
+        const boilX = ((smStep % 3) - 1) * 1.2;
+        const boilY = (((smStep + 1) % 3) - 1) * 1.0;
+        const boilRot = (co.rotate || 0) + ((smStep % 2) ? 0.35 : -0.35);
+        const cardEl = document.createElement("div");
+        cardEl.className = "cutout-card";
+        cardEl.style.left = `${(co.left || 540)}px`;
+        cardEl.style.top = `${(co.top || 540) + (1 - pop) * 70}px`;
+        cardEl.style.width = `${co.width || 540}px`;
+        cardEl.style.opacity = String(pop);
+        cardEl.style.transform = `translate(${(-50 + boilX * 0.08)}%, 0%) translate(${boilX}px, ${boilY}px) rotate(${boilRot}deg) scale(${0.92 + 0.08 * pop})`;
+        cardEl.innerHTML = `
+          ${co.tape ? `<img class="tape" src="${CFG.assetsBase}/tape.png" alt="" />` : ""}
+          <img class="photo" src="${CFG.assetsBase}/${co.id}.png" alt="" />
+          ${co.tag ? `<div class="cutout-tag">${co.tag}</div>` : ""}
+        `;
+        cutoutsLayer.appendChild(cardEl);
+      }
+
+      // Rótulos editoriais PT-BR projetados
+      const labelsLayer = document.getElementById("labels-layer");
+      labelsLayer.innerHTML = "";
+      for (const lb of P.labels || []) {
+        if (lb.scene && lb.scene !== sc.id) continue;
+        const pt = map.project([lb.lng, lb.lat]);
+        const el = document.createElement("div");
+        el.className = "map-label";
+        el.style.left = `${pt.x.toFixed(1)}px`;
+        el.style.top = `${pt.y.toFixed(1)}px`;
+        el.textContent = lb.text;
+        labelsLayer.appendChild(el);
+      }
+
+      // Legendas literais em até 2 linhas com marca-texto dinâmico
+      const capBox = document.getElementById("caption-box");
+      const g = CAP_GROUPS.find(x => t >= x.start && t < x.end);
+      if (g) {
+        const hlWords = (sc.highlight_words || []).map(w => w.toLowerCase());
+        const useAlert = sc.card_variant === "alert" || sc.grade === "dark_crisis";
+        capBox.innerHTML = g.words.map(wObj => {
+          const clean = wObj.text.toLowerCase().replace(/[.,!?;:]/g, "");
+          const isHl = hlWords.includes(clean);
+          const isNow = t >= wObj.start && t <= wObj.end + 0.08;
+          if (isHl) return `<span class="${useAlert ? "hl-alert" : "hl"}">${wObj.text}</span>`;
+          return isNow ? `<span style="color:${PAL.accent}">${wObj.text}</span>` : wObj.text;
+        }).join(" ");
+      } else {
+        capBox.textContent = "";
+      }
+      return true;
+    };
+  </script>
+</body>
+</html>

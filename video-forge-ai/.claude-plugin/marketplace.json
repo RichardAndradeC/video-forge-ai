@@ -1,0 +1,15 @@
+{
+  "name": "video-forge-ai",
+  "owner": {
+    "name": "video-forge-ai"
+  },
+  "description": "Pipeline modular para vídeos curtos virais (9:16), minidramas realistas e vídeos longos (16:9), com ingestão multiplataforma antiplágio, design sonoro -14 LUFS e loop de analytics opcional.",
+  "plugins": [
+    {
+      "name": "video-forge-ai",
+      "source": "./plugins/video-forge-ai",
+      "description": "10 skills modulares, scripts multiplataforma (Mac, Linux e Windows via Git Bash), núcleo 100% grátis/local e suporte opt-in a geradores pagos e APIs sociais oficiais.",
+      "version": "1.0.0"
+    }
+  ]
+}

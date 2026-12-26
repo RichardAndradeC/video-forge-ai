@@ -1,0 +1,68 @@
+# Segredos, OAuth tokens e cookies (NUNCA commitar)
+.env
+.env.*
+!.env.example
+*token*.json
+*secret*.json
+client_secret*.json
+credentials*.json
+cookies*.txt
+*.cookies
+*.cookies.txt
+*.netscape
+
+# Ambientes virtuais e caches Python
+.venv/
+venv/
+venv-*/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Playwright / caches temporários
+node_modules/
+.cache/
+.playwright/
+_refs/
+tmp/
+temp/
+
+# Mídias brutas, intermediários e saídas pesadas
+downloads/
+raw/
+inputs/
+work/
+out/
+dist/
+frames/
+renders/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.ogg
+*.sqlite
+*.sqlite3
+*.db
+
+# Manter exemplos e guias rastreados
+!assets/guides/**
+!analytics/*.example.*
+!analytics/README.md
+!analytics/learnings.md
+!templates/**
+
+# SO / IDEs
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

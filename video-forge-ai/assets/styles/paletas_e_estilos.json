@@ -1,0 +1,107 @@
+{
+  "schema_version": "1.0.0",
+  "styles": [
+    {
+      "id": "colagem_documental",
+      "name": "Colagem Documental (Papel e Mapa)",
+      "best_for": "Documentários geográficos, engenharia, infraestrutura e grandes crises (estilo Canal de Suez).",
+      "palette": {
+        "paper": "#F4F0E8",
+        "paper_alt": "#EAE5D8",
+        "ink": "#29292B",
+        "accent": "#E5D64B",
+        "alert": "#C94850"
+      },
+      "typography": { "display": "Oswald", "body": "Inter", "mono": "IBM Plex Mono" },
+      "motion": { "fps": 30, "stop_motion_fps": 14, "easing": [0.82, 0.0, 0.3, 1.0] },
+      "texture": { "paper_opacity": 0.34, "grain_opacity": 0.16, "cutout_style": "bw" },
+      "grade_default": "neutral",
+      "design_notes": "Um foco visual grande por plano; fotos reais em P&B/sépia com borda irregular de papel e fita crepe; acento amarelo raro e vermelho apenas em tensão."
+    },
+    {
+      "id": "vox_editorial",
+      "name": "Explicador Editorial (Limpo e Gráfico)",
+      "best_for": "Economia, política pública, dados comparativos e explicações diretas.",
+      "palette": {
+        "paper": "#FAF9F5",
+        "paper_alt": "#EFECE3",
+        "ink": "#1C1C1E",
+        "accent": "#F2C94C",
+        "alert": "#D64545"
+      },
+      "typography": { "display": "Inter", "body": "Inter", "mono": "IBM Plex Mono" },
+      "motion": { "fps": 30, "stop_motion_fps": 15, "easing": [0.76, 0.0, 0.24, 1.0] },
+      "texture": { "paper_opacity": 0.18, "grain_opacity": 0.08, "cutout_style": "sat" },
+      "grade_default": "warm",
+      "design_notes": "Fundo claro limpo, marca-texto sincronizado em palavras-chave, gráficos com um único número em destaque e cortes secos."
+    },
+    {
+      "id": "gravura_bw_acento",
+      "name": "Gravura Histórica P&B com Acento Único",
+      "best_for": "Curiosidades históricas, ciência antiga, biografias e inventos do século XIX.",
+      "palette": {
+        "paper": "#F0EAD8",
+        "paper_alt": "#DFD6C0",
+        "ink": "#1F1C18",
+        "accent": "#B84A39",
+        "alert": "#8F2D23"
+      },
+      "typography": { "display": "Playfair Display", "body": "Inter", "mono": "IBM Plex Mono" },
+      "motion": { "fps": 30, "stop_motion_fps": 12, "easing": [0.82, 0.0, 0.3, 1.0] },
+      "texture": { "paper_opacity": 0.46, "grain_opacity": 0.18, "cutout_style": "sepia" },
+      "grade_default": "sepia",
+      "design_notes": "Cadência levemente mais cadenciada (12 fps nos recortes), gravuras e cartas de época com borda queimada/sépia e cor de acento terracota."
+    },
+    {
+      "id": "documentario_dramatico",
+      "name": "Documentário Dramático (Noir / Crise)",
+      "best_for": "Mistérios reais, investigações, desastres, cibersegurança e reviravoltas.",
+      "palette": {
+        "paper": "#ECEAE4",
+        "paper_alt": "#26282E",
+        "ink": "#14161A",
+        "accent": "#E6A84C",
+        "alert": "#C93B4B"
+      },
+      "typography": { "display": "Oswald", "body": "Inter", "mono": "IBM Plex Mono" },
+      "motion": { "fps": 30, "stop_motion_fps": 14, "easing": [0.85, 0.0, 0.25, 1.0] },
+      "texture": { "paper_opacity": 0.26, "grain_opacity": 0.20, "cutout_style": "bw" },
+      "grade_default": "dark_crisis",
+      "design_notes": "Contraste alto, vinheta forte, pausas de silêncio antes de sub-hits graves e ticks discretos em momentos de tensão."
+    },
+    {
+      "id": "papel_camadas",
+      "name": "Papel Cortado em Camadas (Explicador Visual)",
+      "best_for": "Anatomia, objetos por dentro, funcionamento mecânico e biologia.",
+      "palette": {
+        "paper": "#F6F1E7",
+        "paper_alt": "#E3DAC8",
+        "ink": "#242A30",
+        "accent": "#2E7D8C",
+        "alert": "#D95D39"
+      },
+      "typography": { "display": "Oswald", "body": "Inter", "mono": "IBM Plex Mono" },
+      "motion": { "fps": 30, "stop_motion_fps": 14, "easing": [0.80, 0.0, 0.28, 1.0] },
+      "texture": { "paper_opacity": 0.36, "grain_opacity": 0.14, "cutout_style": "vintage_map" },
+      "grade_default": "neutral",
+      "design_notes": "Recortes com fundo transparente (rembg) sobrepostos com sombra curta suave para simular camadas físicas."
+    },
+    {
+      "id": "minimalismo_tech",
+      "name": "Minimalismo Tech e Futuro",
+      "best_for": "Inteligência artificial, programação, semicondutores e comparativos de produto.",
+      "palette": {
+        "paper": "#F2F4F8",
+        "paper_alt": "#161B26",
+        "ink": "#111827",
+        "accent": "#3B82F6",
+        "alert": "#EF4444"
+      },
+      "typography": { "display": "Inter", "body": "Inter", "mono": "IBM Plex Mono" },
+      "motion": { "fps": 30, "stop_motion_fps": 24, "easing": [0.65, 0.0, 0.35, 1.0] },
+      "texture": { "paper_opacity": 0.08, "grain_opacity": 0.05, "cutout_style": "sat" },
+      "grade_default": "neutral",
+      "design_notes": "Visual limpo com menor textura de papel, cortes ágeis e tipografia monoespaçada para métricas técnicas."
+    }
+  ]
+}

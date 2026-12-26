@@ -1,0 +1,6 @@
+{
+  "name": "video-forge-ai",
+  "description": "Repositório modular para produção de vídeos curtos virais (9:16), minidramas realistas e vídeos longos (16:9) com ingestão multiplataforma antiplágio e loop de métricas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

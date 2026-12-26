@@ -1,0 +1,212 @@
+# video-forge-ai
+
+Pipeline modular e multiplataforma para produção de **vídeos curtos virais (9:16)**, **minidramas realistas ("novelinhas")** e **vídeos longos widescreen (16:9)** — com ingestão multiplataforma antiplágio, áudio primeiro, encadeamento por último frame limpo, design sonoro normalizado (`-14 LUFS`), fila local de agendamento e loop opcional de aprendizado por métricas reais.
+
+> **100% grátis no núcleo:** funciona com `Python 3.11–3.12`, `ffmpeg`, `yt-dlp[default]`, `deno`, `edge-tts`, `Pillow`, `NumPy`, `Playwright` e fontes de mídia abertas (NASA, Wikimedia Commons, Smithsonian, Internet Archive, Pexels). Geradores pagos de imagem/vídeo e APIs oficiais de publicação/analytics são **totalmente opcionais (opt-in)** e sempre passam por prévia de custo e confirmação humana.
+
+---
+
+## O que este repositório consolida
+
+1. **Lições práticas validadas em produção:** pipeline extraído e parametrizado do projeto documental *O Atalho de 193 km (Canal de Suez)* (`1080×1920`, `30 fps` / elementos `14 fps` *stop-motion*, `H.264 High yuv420p bt709`, `-14 LUFS`), corrigindo todos os 12 bugs registrados no relatório técnico.
+2. **Inspiração clean-room de `paullabs/edit-labs-ai` (v2.2.0):** compatibilidade com plugins Claude Code / Codex (`.claude-plugin/` e `AGENTS.md`), execução no Windows via Git Bash + wrappers `.cmd`, ambientes isolados fora do plugin, portões humanos de aprovação e estilos clássicos (cortes de podcast, colagem em camadas, curiosidade histórica, explicador estilo Vox, documentário de arquivo e decupagem) evoluídos em código **100% original** (já que o repositório de referência não declara arquivo `LICENSE`).
+3. **Seis módulos integrados (A–F):**
+   - **Módulo A — Ingestor Multiplataforma (sem plágio):** YouTube, Instagram, TikTok (detecta carrossel `/photo/`), Facebook, Vimeo/X/Twitch/outros via `yt-dlp`, URLs diretas e arquivos locais, com fallback imediato, `curl_cffi` opcional e cookies estritamente opt-in.
+   - **Módulo B — Fábrica de Vídeos Virais Originais:** roteiros ≤ ~90 palavras, hooks, open loops, zonas seguras `9:16` e renderização MapLibre/HTML/SVG.
+   - **Módulo C — Gerador de Minidramas Realistas:** bíblia de continuidade, diálogos naturais, direção corporal/câmera, encadeamento por **último frame limpo** (`extract_last_frame.py`) e mixagem cinematográfica com SFX + ducking.
+   - **Módulo D — Pipeline Dual-Format (`9:16` e `16:9`):** normalização e concatenação sem dessincronia, capítulos/timestamps e cortes verticais com reenquadramento dinâmico (`assemble_video.py`).
+   - **Módulo E — Redes Sociais e Loop de Aprendizado:** fila local e calendário desde o dia 1 (`America/Bahia`), importador CSV de métricas e adaptadores oficiais opt-in para YouTube Data/Analytics API, TikTok Content Posting API e Instagram Graph API.
+   - **Módulo F — Setup, Governança e Testes:** setup idempotente multiplataforma, portões de aprovação em `REGRAS.md`, checklist de QA e suíte `pytest`.
+
+---
+
+## Pré-requisitos
+
+| Ferramenta | Obrigatória? | Versão / Observação |
+| --- | --- | --- |
+| **Python** | Sim | **3.11 ou 3.12** (`yt-dlp` encerrou suporte ao Python 3.10 em out/2026) |
+| **FFmpeg / ffprobe** | Sim | Qualquer build recente com `libx264`, `aac` e filtro `loudnorm` |
+| **yt-dlp[default]** | Sim | Mantém `yt-dlp-ejs` para YouTube; atualize com frequência |
+| **Deno** | Sim (YouTube) | Runtime JS/EJS padrão do `yt-dlp` (`>= 2.3.0`) |
+| **curl_cffi** | Opcional | Habilita `--impersonate` para plataformas com bloqueio TLS/JA3 |
+| **Git Bash** | Windows | Recomendado no Windows para executar scripts `.sh` e plugin |
+
+---
+
+## Instalação Rápida (Mac, Linux e Windows)
+
+### macOS (Homebrew)
+```bash
+brew install python@3.12 ffmpeg yt-dlp deno
+bash scripts/setup.sh
+```
+
+### Linux (Debian / Ubuntu)
+```bash
+sudo apt update && sudo apt install -y ffmpeg python3.11 python3.11-venv curl
+# Instale Deno: https://deno.com
+bash scripts/setup.sh
+```
+
+### Windows 10/11 (PowerShell + Git Bash)
+```powershell
+winget install Git.Git Python.Python.3.12 Gyan.FFmpeg yt-dlp.yt-dlp DenoLand.Deno
+# Reinicie o terminal e execute (Git Bash ou PowerShell):
+powershell -ExecutionPolicy Bypass -File scripts/setup.ps1
+```
+Veja detalhes e solução de problemas em [`docs/WINDOWS.md`](docs/WINDOWS.md).
+
+---
+
+## Início Rápido — Exemplos de Comandos
+
+Ative o ambiente virtual isolado (criado fora do diretório do plugin por padrão em `~/.local/share/video-forge-ai/venv`):
+
+### 1. Ingerir vídeo de referência (Módulo A)
+```bash
+# YouTube (vídeo longo, Short ou youtu.be) — tenta sem cookies primeiro
+python scripts/fetch_reference.py "https://www.youtube.com/watch?v=ID_DO_VIDEO" --out work/ref
+
+# Instagram Reels (público; se exigir login, use --cookies-from-browser de forma explícita)
+python scripts/fetch_reference.py "https://www.instagram.com/reel/CODIGO/" --out work/ref
+
+# TikTok (link curto ou completo; detecta automaticamente se for carrossel /photo/)
+python scripts/fetch_reference.py "https://vm.tiktok.com/CODIGO/" --out work/ref
+
+# Facebook (Watch/Reel; usa --impersonate quando curl_cffi estiver instalado)
+python scripts/fetch_reference.py "https://www.facebook.com/watch/?v=123456789" --out work/ref
+
+# Fallback imediato com arquivo local
+python scripts/fetch_reference.py "./raw/referencia.mp4" --out work/ref
+
+# Verificar / atualizar yt-dlp
+python scripts/fetch_reference.py --check-update
+```
+
+Gerar o **Blueprint de Estilo Abstrato** (JSON + Markdown, sem copiar conteúdo protegido):
+```bash
+python scripts/analyze_reference.py work/ref/metadata.json --out work/blueprint
+```
+
+### 2. Produzir um Short documental estilo mapa (Módulo B — exemplo Canal de Suez)
+```bash
+# 1) Áudio primeiro (narração + timestamps por palavra)
+python scripts/generate_voice.py \
+  --script templates/roteiro_suez_exemplo.md \
+  --out work/suez/audio \
+  --voice pt-BR-AntonioNeural --rate "+6%" --pitch "-2Hz"
+
+# 2) Assets procedurais (papel fBM, grão, fitas e recortes P&B/sépia)
+python scripts/build_assets.py --project templates/project_suez.json --out work/suez/assets
+
+# 3) SFX sintetizados + cama sonora + ducking + loudnorm (-14 LUFS) + sfx_map.json
+python scripts/build_audio.py \
+  --voice work/suez/audio/voz.wav \
+  --words work/suez/audio/palavras.json \
+  --project templates/project_suez.json \
+  --out work/suez/audio
+
+# 4) Render MapLibre/HTML/SVG (Playwright -> FFmpeg BT.709 yuv420p direto)
+python scripts/render_map_short.py \
+  --scene templates/scene_map_base.html \
+  --project templates/project_suez.json \
+  --audio work/suez/audio/mix_final.wav \
+  --words work/suez/audio/palavras.json \
+  --assets work/suez/assets \
+  --out out/canal_de_suez_short.mp4 --preview
+
+# Atalho único (busca mídia livre + pipeline completo em modo autônomo + QA):
+python scripts/fetch_media.py "Suez Canal Ever Given" --source both --download 3 --out work/suez/fotos
+python scripts/run_pipeline.py \
+  --project templates/project_suez.json \
+  --script templates/roteiro_suez_exemplo.md \
+  --work work/suez --out out/canal_de_suez_short.mp4 --auto
+```
+
+### 3. Minidrama: extrair último frame limpo para encadear a próxima cena (Módulo C)
+```bash
+python scripts/extract_last_frame.py \
+  --input work/cena_01.mp4 \
+  --output work/cena_01_last_clean.png \
+  --tail-seconds 1.5 --report work/cena_01_frame_report.json
+```
+
+### 4. Montagem Dual-Format 16:9 / 9:16 e capítulos (Módulo D)
+```bash
+# Concatenar clipes com padronização (resolução, FPS, BT.709, 48kHz, -14 LUFS)
+python scripts/assemble_video.py concat \
+  --manifest templates/scene_plan_exemplo.json \
+  --format 16:9 --out out/master_16x9.mp4 --chapters-out out/capitulos.txt
+
+# Gerar corte vertical 9:16 com reenquadramento dinâmico (nunca barras pretas)
+python scripts/assemble_video.py reframe \
+  --input out/master_16x9.mp4 --out out/corte_9x16.mp4 \
+  --start 0 --duration 45 --focus-x 0.5
+```
+
+### 5. Fila local, calendário e loop de métricas (Módulo E)
+```bash
+# Adicionar à fila local (padrão America/Bahia, modo local_only)
+python scripts/social_queue.py add \
+  --title "O Atalho de 193 km" --file out/canal_de_suez_short.mp4 \
+  --platform youtube --scheduled-for "2026-12-28T18:00:00-03:00"
+
+# Exportar calendário ICS / CSV
+python scripts/social_queue.py export-ics --out out/calendario.ics
+
+# Processar CSV de métricas e atualizar analytics/learnings.md
+python scripts/analytics_loop.py \
+  --csv analytics/sample_metrics.example.csv \
+  --learnings-out analytics/learnings.md \
+  --report-out work/relatorio_metricas.md
+```
+
+### 6. Utilitários v2.0: Recorte local, B-roll, Cortes de Podcast e QA visual
+```bash
+# Remover fundo localmente (usa rembg se instalado, ou recorte estilo tesoura como fallback)
+python scripts/remove_bg.py foto.jpg --out work/recorte.png
+
+# Buscar B-roll em vídeo gratuito (Pexels/Pixabay opcionais via .env; fallback p/ fetch_media.py)
+python scripts/fetch_broll.py "cargo ship aerial" --orientation portrait --download 3 --out work/broll
+
+# Cortes de podcast: detectar silêncios, pontuar ganchos (EDL) e remover pausas em 9:16
+python scripts/podcast_cutter.py analyze raw/podcast.mp4 --out-edl work/edl_podcast.json
+python scripts/podcast_cutter.py cut raw/podcast.mp4 --edl work/edl_podcast.json --out out/corte_9x16.mp4
+
+# Gerar legendas karaokê .ass (e queimar via FFmpeg se libass estiver disponível)
+python scripts/ass_captions.py work/palavras.json --out-ass work/legendas.ass
+python scripts/ass_captions.py work/palavras.json --out-ass work/legendas.ass --burn-video out/corte_9x16.mp4 --out-video out/corte_legendado.mp4
+
+# Conferência visual: folha de quadros + forma de onda do áudio/SFX
+python scripts/contact_sheet.py out/corte_9x16.mp4 --out work/folha_quadros.png
+python scripts/waveform_plot.py work/suez/audio/mix_final.wav --sfx-map work/suez/audio/sfx_map.json --out work/waveform.png
+```
+Estilos e paletas curadas ficam em [`assets/styles/paletas_e_estilos.json`](assets/styles/paletas_e_estilos.json) e roteiros longos seguem [`templates/youtube_longo_exemplo.json`](templates/youtube_longo_exemplo.json).
+
+---
+
+## Como usar como Plugin (Claude Code / Codex)
+
+- O repositório inclui `.claude-plugin/marketplace.json` e `plugins/video-forge-ai/.claude-plugin/plugin.json` com wrappers em `plugins/video-forge-ai/bin/` (bash + `.cmd`).
+- As 12 skills seguem o padrão aberto `SKILL.md` em `skills/`, e a orquestração dos subagentes está documentada em [`AGENTS.md`](AGENTS.md).
+
+## Estrutura e Documentação
+
+- [`REGRAS.md`](REGRAS.md) — Regras inegociáveis (antiplágio, custos, portões, segurança, qualidade)
+- [`AGENTS.md`](AGENTS.md) — Orquestração de agentes e skills
+- [`ATRIBUICOES.md`](ATRIBUICOES.md) — Licenças e créditos de terceiros
+- [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md) — Fluxo ponta a ponta entre módulos A–F
+- [`docs/REFERENCIAS.md`](docs/REFERENCIAS.md) — Projetos públicos e APIs oficiais verificados
+- [`docs/PLATAFORMAS_ENTRADA.md`](docs/PLATAFORMAS_ENTRADA.md) — Limitações e troubleshooting por plataforma
+- [`docs/WINDOWS.md`](docs/WINDOWS.md) — Guia específico para Windows (Git Bash e PowerShell)
+- [`docs/SOCIAL_APIS.md`](docs/SOCIAL_APIS.md) — Requisitos reais de OAuth/auditoria (YouTube, TikTok, Instagram)
+- [`docs/MINIDRAMA.md`](docs/MINIDRAMA.md) — Guia de novelinhas realistas e Scene Chaining
+- [`docs/WIDESCREEN.md`](docs/WIDESCREEN.md) — Produção 16:9 longa, padronização e reframe 9:16
+
+## Testes
+```bash
+pytest -v
+```
+
+## Licença
+Código sob licença **MIT** ([`LICENSE`](LICENSE)). Mídias externas utilizadas nos seus vídeos seguem as licenças originais documentadas em [`ATRIBUICOES.md`](ATRIBUICOES.md).

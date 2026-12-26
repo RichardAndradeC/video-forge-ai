@@ -1,0 +1,4 @@
+video_id,title,platform,format,published_at,hook_style,duration_sec,views,hook_retention_pct,avg_watch_time_sec,completion_rate_pct,likes,comments,saves,shares,ctr_pct
+ex_001,Exemplo Mapa Documental A,youtube,9:16,2026-12-20T18:00:00-03:00,contradicao_visual,38,14200,72.4,24.8,44.1,890,64,210,130,6.8
+ex_002,Exemplo Curiosidade Historica B,tiktok,9:16,2026-12-22T19:00:00-03:00,pergunta_direta,42,9800,66.1,21.2,36.5,610,48,145,92,
+ex_003,Exemplo Minidrama Episodio 1,instagram,9:16,2026-12-24T20:00:00-03:00,conflito_imediato,45,18500,76.8,29.5,51.0,1420,115,380,260,

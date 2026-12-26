@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.0.0",
+  "project_id": "documentario-longo-exemplo",
+  "format": "16:9",
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "target_lufs": -14.0,
+  "audio_sample_rate": 48000,
+  "intro_clip": null,
+  "outro_clip": null,
+  "clips": [
+    {
+      "id": "cena_01",
+      "path": "work/clips/cena_01.mp4",
+      "chapter_title": "Introdução: O Gargalo Global",
+      "duration_sec": 12.0,
+      "continuity_mode": "opening",
+      "first_frame_source": null,
+      "reframe_focus_x": 0.5,
+      "generator_cost_estimate_usd": 0.0,
+      "user_cost_approved": true
+    },
+    {
+      "id": "cena_02",
+      "path": "work/clips/cena_02.mp4",
+      "chapter_title": "A Engenharia de 1869",
+      "duration_sec": 18.0,
+      "continuity_mode": "chain_last_frame",
+      "first_frame_source": "work/frames/cena_01_last_clean.png",
+      "reframe_focus_x": 0.45,
+      "generator_cost_estimate_usd": 0.0,
+      "user_cost_approved": true
+    },
+    {
+      "id": "cena_03",
+      "path": "work/clips/cena_03.mp4",
+      "chapter_title": "O Efeito Dominó no Comércio",
+      "duration_sec": 15.0,
+      "continuity_mode": "intentional_cut_angle",
+      "first_frame_source": null,
+      "reframe_focus_x": 0.55,
+      "generator_cost_estimate_usd": 0.0,
+      "user_cost_approved": true
+    }
+  ]
+}

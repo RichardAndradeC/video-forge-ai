@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://video-forge-ai.local/schemas/metrics_report.schema.json",
+  "title": "Relatório de Métricas e Aprendizados",
+  "type": "object",
+  "required": ["schema_version", "generated_at", "timezone", "summary", "videos", "recommendations"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "generated_at": { "type": "string" },
+    "timezone": { "type": "string" },
+    "summary": {
+      "type": "object",
+      "required": ["total_videos", "total_views", "avg_hook_retention_pct", "avg_completion_rate_pct", "engagement_rate_pct"],
+      "properties": {
+        "total_videos": { "type": "integer", "minimum": 0 },
+        "total_views": { "type": "integer", "minimum": 0 },
+        "avg_hook_retention_pct": { "type": "number" },
+        "avg_watch_time_sec": { "type": "number" },
+        "avg_completion_rate_pct": { "type": "number" },
+        "engagement_rate_pct": { "type": "number" },
+        "best_posting_window": { "type": "string" }
+      }
+    },
+    "videos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["video_id", "title", "platform", "views", "likes", "comments", "shares", "saves"],
+        "properties": {
+          "video_id": { "type": "string" },
+          "title": { "type": "string" },
+          "platform": { "type": "string" },
+          "format": { "type": "string" },
+          "published_at": { "type": "string" },
+          "hook_style": { "type": "string" },
+          "duration_sec": { "type": "number" },
+          "views": { "type": "integer" },
+          "hook_retention_pct": { "type": "number" },
+          "avg_watch_time_sec": { "type": "number" },
+          "completion_rate_pct": { "type": "number" },
+          "likes": { "type": "integer" },
+          "comments": { "type": "integer" },
+          "saves": { "type": "integer" },
+          "shares": { "type": "integer" },
+          "ctr_pct": { "type": ["number", "null"] }
+        }
+      }
+    },
+    "recommendations": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

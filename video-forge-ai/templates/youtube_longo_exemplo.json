@@ -1,0 +1,61 @@
+{
+  "schema_version": "1.0.0",
+  "working_title": "Como um único erro de 193 km travou o comércio global",
+  "audience": "Público brasileiro curioso (18–44 anos) que gosta de geopolítica, história e engenharia explicadas de forma visual.",
+  "central_angle": "Não é sobre um navio grande — é sobre como a economia mundial depende de poucos gargalos invisíveis.",
+  "target_duration_min": 9.5,
+  "title_options": [
+    { "text": "O Gargalo de 193 km que Pode Parar o Planeta", "trigger": "escala + ameaça concreta" },
+    { "text": "Por que um Navio Travou Bilhões por Dia em 2021?", "trigger": "curiosidade factual" },
+    { "text": "A Obra de 1869 que Ainda Controla o Preço da Sua Casa", "trigger": "impacto pessoal" }
+  ],
+  "thumbnail_concept": {
+    "focal_subject": "Foto aérea de navio atravessado no canal estreito entre areia dourada",
+    "overlay_text": "193 KM",
+    "contrast_palette": "Amarelo #E5D64B e vermelho #C94850 sobre areia escura dessaturada",
+    "composition": "Regra dos terços: navio à direita, texto gigante à esquerda, seta vermelha curta no ponto de trava"
+  },
+  "opening_30s": {
+    "hook_line": "Em menos de uma hora, um único navio conseguiu travar quase 400 embarcações — e você pagou a conta semanas depois.",
+    "visual_proof": "Imagem real Landsat 8 + comparação animada de rota Londres–Mumbai (13.300 km vs 22.800 km).",
+    "open_loop": "Mas o problema real não começou em 2021: ele nasceu no dia em que resolveram cortar o deserto ao meio."
+  },
+  "blocks": [
+    {
+      "id": "b1",
+      "chapter_title": "O Atalho que Encurtou o Mundo",
+      "goal": "Estabelecer a escala geográfica e por que não existe alternativa simples.",
+      "target_sec": 135,
+      "micro_hook": "O que acontece quando você obriga um navio a dar a volta inteira na África?",
+      "narration_outline": "Comparar rota via Suez vs Cabo da Boa Esperança com dados verificados e mapa animado.",
+      "visual_assets": ["mapa animado OpenFreeMap", "rotas duplas SVG", "B-roll de navio cargueiro"]
+    },
+    {
+      "id": "b2",
+      "chapter_title": "1869: Como Cortaram o Deserto",
+      "goal": "Dar contexto histórico rápido sem virar aula entediante.",
+      "target_sec": 165,
+      "micro_hook": "Na época, muita gente dizia que o nível dos mares ia inundar tudo.",
+      "narration_outline": "Cartas históricas de domínio público, inauguração em Port Said e custo humano/financeiro da obra.",
+      "visual_assets": ["cutout carta 1869", "cutout Port Said sépia", "folha histórica em camadas"]
+    },
+    {
+      "id": "b3",
+      "chapter_title": "Seis Dias que Pararam o Comércio",
+      "goal": "Mostrar o efeito dominó em cadeias de suprimento globais.",
+      "target_sec": 180,
+      "micro_hook": "Por que 6 dias viraram 6 meses de atraso nos portos?",
+      "narration_outline": "Linha do tempo 23–29/03/2021, fila de embarcações, US$ 9,6 bi/dia e fragilidade do just-in-time.",
+      "visual_assets": ["foto ISS 2021", "Landsat 8 fila", "gráfico de dias e volume"]
+    }
+  ],
+  "closing": {
+    "payoff": "Conectar Suez aos outros gargalos globais (Panamá, Malaca, Ormuz).",
+    "next_video_bridge": "Se você achou Suez apertado, espere ver o canal que depende de chuva para funcionar.",
+    "natural_cta": "Qual desses gargalos você quer ver destrinchado no mapa na próxima semana?"
+  },
+  "short_cut_candidates": [
+    "Comparação visual de 35s: Londres–Mumbai via Suez vs Cabo",
+    "Por que 6 dias de fila viram meses de atraso no frete"
+  ]
+}

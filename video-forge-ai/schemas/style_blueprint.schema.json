@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://video-forge-ai.local/schemas/style_blueprint.schema.json",
+  "title": "Blueprint de Estilo Abstrato (Antiplágio)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "generated_at",
+    "source",
+    "aspect_ratio",
+    "structure",
+    "editing_rhythm",
+    "visual_language",
+    "sound_design",
+    "anti_plagiarism_attestation"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "generated_at": { "type": "string" },
+    "source": {
+      "type": "object",
+      "required": ["platform", "source_type", "width", "height", "duration_sec", "fps"],
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": ["youtube", "instagram", "tiktok", "facebook", "vimeo", "x", "twitch", "dailymotion", "direct_url", "local_file", "other"]
+        },
+        "source_type": { "type": "string", "enum": ["url", "local_file"] },
+        "original_url": { "type": ["string", "null"] },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "duration_sec": { "type": "number", "minimum": 0 },
+        "fps": { "type": "number", "minimum": 1 },
+        "has_audio": { "type": "boolean" }
+      }
+    },
+    "aspect_ratio": {
+      "type": "string",
+      "enum": ["9:16", "16:9", "1:1", "4:5", "4:3", "custom"]
+    },
+    "structure": {
+      "type": "object",
+      "required": ["hook_window_sec", "narrative_arc"],
+      "properties": {
+        "hook_window_sec": { "type": "number", "minimum": 0 },
+        "hook_pattern": { "type": "string" },
+        "narrative_arc": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 2
+        },
+        "estimated_word_budget": { "type": "integer", "minimum": 0 },
+        "cta_style": { "type": "string" }
+      }
+    },
+    "editing_rhythm": {
+      "type": "object",
+      "required": ["estimated_cuts", "avg_shot_duration_sec", "pacing_label"],
+      "properties": {
+        "estimated_cuts": { "type": "integer", "minimum": 0 },
+        "avg_shot_duration_sec": { "type": "number", "minimum": 0 },
+        "min_shot_duration_sec": { "type": "number", "minimum": 0 },
+        "max_shot_duration_sec": { "type": "number", "minimum": 0 },
+        "pacing_label": { "type": "string", "enum": ["slow", "moderate", "fast", "rapid"] },
+        "scene_change_timestamps": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "visual_language": {
+      "type": "object",
+      "properties": {
+        "framing_notes": { "type": "string" },
+        "uses_motion_graphics": { "type": "boolean" },
+        "uses_collage_or_archival": { "type": "boolean" },
+        "uses_broll": { "type": "boolean" },
+        "subtitle_cadence": { "type": "string" },
+        "easing_curve": { "type": "string" }
+      }
+    },
+    "sound_design": {
+      "type": "object",
+      "properties": {
+        "voice_first": { "type": "boolean" },
+        "target_lufs": { "type": "number" },
+        "sfx_categories": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "music_ducking": { "type": "boolean" }
+      }
+    },
+    "anti_plagiarism_attestation": {
+      "type": "object",
+      "required": ["no_verbatim_script", "no_copied_media", "no_copied_voice_or_music"],
+      "properties": {
+        "no_verbatim_script": { "type": "boolean", "const": true },
+        "no_copied_media": { "type": "boolean", "const": true },
+        "no_copied_voice_or_music": { "type": "boolean", "const": true },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

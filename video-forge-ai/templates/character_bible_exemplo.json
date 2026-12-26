@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.0.0",
+  "project_title": "O Último Turno (Exemplo de Minidrama)",
+  "era_and_setting": "Salvador, Bahia, 2026 — noite chuvosa em uma oficina mecânica moderna.",
+  "lighting_baseline": "Luz quente de tungstênio (3200K) sobre a bancada contrastando com neon azul frio da rua molhada.",
+  "camera_and_lens": "Estética cinematográfica 35mm, profundidade de campo rasa (f/2.0), movimento contido de câmera na mão.",
+  "color_palette": ["#1E252B", "#E2A652", "#4B7A8C", "#F4EFE6"],
+  "visual_style": "Realismo dramático contido, granulação sutil, pele natural sem aspecto plástico.",
+  "characters": [
+    {
+      "id": "camila",
+      "name": "Camila Rocha",
+      "age_range": "29-33",
+      "appearance": "Mulher negra, cabelos cacheados presos em coque baixo, olhar atento e sobrancelhas expressivas.",
+      "wardrobe": "Macacão azul-marinho com manchas discretas de graxa e camiseta cinza por baixo.",
+      "hair_and_features": "Argola pequena dourada na orelha esquerda, pequena cicatriz no dedo indicador direito.",
+      "voice_profile": {
+        "tone": "firme, rouco leve, contido",
+        "pace": "moderado com pausas antes de frases decisivas",
+        "accent": "baiano natural sutil",
+        "tts_voice_hint": "pt-BR-FranciscaNeural"
+      },
+      "personality": "Prática, leal e desconfiada quando sente meias-verdades.",
+      "recurring_props": ["chave de boca 14mm", "celular com tela trincada"]
+    },
+    {
+      "id": "henrique",
+      "name": "Henrique Teles",
+      "age_range": "42-46",
+      "appearance": "Homem pardo, barba curta grisalha nas têmporas, postura um pouco curvada pelo cansaço.",
+      "wardrobe": "Camisa social branca amassada com mangas dobradas e relógio de pulso metálico.",
+      "hair_and_features": "Olheiras marcadas, suor discreto na testa.",
+      "voice_profile": {
+        "tone": "baixo, tenso, tenta soar calmo",
+        "pace": "apressado ao se justificar",
+        "accent": "neutro brasileiro",
+        "tts_voice_hint": "pt-BR-AntonioNeural"
+      },
+      "personality": "Ambicioso, mas pressionado por escolhas erradas.",
+      "recurring_props": ["envelope pardo fechado", "chave de carro"]
+    }
+  ],
+  "locations": [
+    {
+      "id": "oficina",
+      "name": "Oficina da Rua das Pedras",
+      "description": "Galpão pequeno com elevador hidráulico ao fundo, porta de enrolar entreaberta e chuva escorrendo na calçada.",
+      "lighting": "Pendente quente no centro + contraluz azulada da rua.",
+      "room_tone": "Chuva constante no telhado metálico e zumbido baixo de lâmpada fluorescente."
+    }
+  ]
+}

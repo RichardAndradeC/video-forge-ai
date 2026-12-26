@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://video-forge-ai.local/schemas/scene_plan.schema.json",
+  "title": "Plano de Cenas e Montagem Dual-Format",
+  "type": "object",
+  "required": ["schema_version", "project_id", "format", "fps", "width", "height", "target_lufs", "clips"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "project_id": { "type": "string" },
+    "format": { "type": "string", "enum": ["9:16", "16:9"] },
+    "fps": { "type": "integer", "enum": [24, 25, 30, 60] },
+    "width": { "type": "integer", "minimum": 360 },
+    "height": { "type": "integer", "minimum": 360 },
+    "target_lufs": { "type": "number", "minimum": -30, "maximum": -8 },
+    "audio_sample_rate": { "type": "integer", "enum": [44100, 48000] },
+    "intro_clip": { "type": ["string", "null"] },
+    "outro_clip": { "type": ["string", "null"] },
+    "clips": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "path", "continuity_mode"],
+        "properties": {
+          "id": { "type": "string" },
+          "path": { "type": "string" },
+          "chapter_title": { "type": ["string", "null"] },
+          "duration_sec": { "type": ["number", "null"], "minimum": 0 },
+          "continuity_mode": {
+            "type": "string",
+            "enum": ["opening", "chain_last_frame", "intentional_cut_angle", "intentional_cut_time"]
+          },
+          "first_frame_source": { "type": ["string", "null"] },
+          "reframe_focus_x": { "type": "number", "minimum": 0, "maximum": 1 },
+          "generator_cost_estimate_usd": { "type": ["number", "null"], "minimum": 0 },
+          "user_cost_approved": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://video-forge-ai.local/schemas/podcast_edl.schema.json",
+  "title": "EDL de Cortes de Podcast e Decupagem",
+  "type": "object",
+  "required": ["schema_version", "source_video", "source_duration_sec", "keep_segments", "clips"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "source_video": { "type": "string" },
+    "source_duration_sec": { "type": "number", "minimum": 0 },
+    "silence_threshold_db": { "type": "number" },
+    "min_silence_sec": { "type": "number", "minimum": 0.1 },
+    "silences_detected": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["start", "end", "duration"],
+        "properties": {
+          "start": { "type": "number", "minimum": 0 },
+          "end": { "type": "number", "minimum": 0 },
+          "duration": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "keep_segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["start", "end"],
+        "properties": {
+          "start": { "type": "number", "minimum": 0 },
+          "end": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "clips": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "start", "end", "viral_score", "rubric"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "start": { "type": "number", "minimum": 0 },
+          "end": { "type": "number", "minimum": 0 },
+          "viral_score": { "type": "number", "minimum": 0, "maximum": 100 },
+          "focus_x": { "type": "number", "minimum": 0, "maximum": 1 },
+          "rubric": {
+            "type": "object",
+            "properties": {
+              "hook_strength": { "type": "number", "minimum": 0, "maximum": 25 },
+              "clarity_standalone": { "type": "number", "minimum": 0, "maximum": 25 },
+              "emotional_tension": { "type": "number", "minimum": 0, "maximum": 25 },
+              "payoff_or_twist": { "type": "number", "minimum": 0, "maximum": 25 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

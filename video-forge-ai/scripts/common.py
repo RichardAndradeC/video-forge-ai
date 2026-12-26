@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Utilitários multiplataforma (Windows/macOS/Linux) para o video-forge-ai."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCHEMAS_DIR = REPO_ROOT / "schemas"
+
+
+def configure_utf8() -> None:
+    """Garante saída UTF-8 no Windows (evita UnicodeEncodeError em cp1252)."""
+    os.environ.setdefault("PYTHONUTF8", "1")
+    os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def detect_os() -> str:
+    """Retorna 'windows', 'mac' ou 'linux'."""
+    system = platform.system().lower()
+    if system.startswith("win"):
+        return "windows"
+    if system == "darwin":
+        return "mac"
+    return "linux"
+
+
+def find_ffmpeg() -> str | None:
+    """Localiza ffmpeg no PATH ou via imageio-ffmpeg (fallback grátis)."""
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg  # type: ignore
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+def find_ffprobe() -> str | None:
+    """Localiza ffprobe no PATH."""
+    return shutil.which("ffprobe")
+
+
+def run_cmd(
+    args: list[str],
+    *,
+    check: bool = True,
+    capture: bool = True,
+    env: dict[str, str] | None = None,
+    timeout: int | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Executa comando externo com UTF-8 seguro e sem shell=True."""
+    merged_env = os.environ.copy()
+    merged_env.setdefault("PYTHONUTF8", "1")
+    merged_env.setdefault("PYTHONIOENCODING", "utf-8")
+    if env:
+        merged_env.update(env)
+    return subprocess.run(
+        args,
+        check=check,
+        capture_output=capture,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=merged_env,
+        timeout=timeout,
+    )
+
+
+def classify_aspect_ratio(width: int, height: int) -> str:
+    """Classifica a proporção de quadro em rótulos padrão."""
+    if width <= 0 or height <= 0:
+        return "custom"
+    ratio = width / height
+    presets = {
+        "9:16": 9 / 16,
+        "16:9": 16 / 9,
+        "1:1": 1.0,
+        "4:5": 4 / 5,
+        "4:3": 4 / 3,
+    }
+    best_label = "custom"
+    best_diff = 0.08
+    for label, target in presets.items():
+        diff = abs(ratio - target)
+        if diff < best_diff:
+            best_diff = diff
+            best_label = label
+    return best_label
+
+
+def probe_media(path: Path) -> dict[str, Any]:
+    """Extrai metadados de vídeo/áudio via ffprobe (ou fallback via ffmpeg -i)."""
+    ffprobe = find_ffprobe()
+    if ffprobe:
+        proc = run_cmd(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                str(path),
+            ],
+            check=True,
+        )
+        data = json.loads(proc.stdout)
+        streams = data.get("streams", [])
+        fmt = data.get("format", {})
+        video = next((s for s in streams if s.get("codec_type") == "video"), None)
+        audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+        width = int(video.get("width", 0)) if video else 0
+        height = int(video.get("height", 0)) if video else 0
+        fps = 0.0
+        if video:
+            rate = video.get("avg_frame_rate") or video.get("r_frame_rate") or "0/1"
+            num, _, den = rate.partition("/")
+            try:
+                fps = float(num) / float(den or 1)
+            except (ValueError, ZeroDivisionError):
+                fps = 0.0
+        return {
+            "path": str(path),
+            "duration_sec": round(float(fmt.get("duration") or 0.0), 3),
+            "size_bytes": int(fmt.get("size") or path.stat().st_size),
+            "width": width,
+            "height": height,
+            "fps": round(fps, 3),
+            "aspect_ratio": classify_aspect_ratio(width, height),
+            "video_codec": video.get("codec_name") if video else None,
+            "pix_fmt": video.get("pix_fmt") if video else None,
+            "color_space": video.get("color_space") if video else None,
+            "has_audio": audio is not None,
+            "audio_codec": audio.get("codec_name") if audio else None,
+            "sample_rate": int(audio.get("sample_rate") or 0) if audio else 0,
+            "channels": int(audio.get("channels") or 0) if audio else 0,
+        }
+    raise RuntimeError("ffprobe não encontrado no PATH. Instale FFmpeg completo.")
+
+
+def load_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def validate_against_schema(data: Any, schema_filename: str) -> list[str]:
+    """Valida dicionário contra um schema em `schemas/`. Retorna lista de erros."""
+    schema_path = SCHEMAS_DIR / schema_filename
+    schema = load_json(schema_path)
+    try:
+        import jsonschema  # type: ignore
+    except ImportError:
+        # Fallback estrutural mínimo se jsonschema não estiver instalado
+        errors: list[str] = []
+        if not isinstance(data, dict):
+            return ["Documento raiz deve ser um objeto JSON."]
+        for field in schema.get("required", []):
+            if field not in data:
+                errors.append(f"Campo obrigatório ausente: {field}")
+        return errors
+
+    validator = jsonschema.Draft202012Validator(schema)
+    return [f"{list(e.path)}: {e.message}" for e in sorted(validator.iter_errors(data), key=str)]

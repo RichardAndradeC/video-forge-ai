@@ -1,0 +1,63 @@
+# AGENTS.md — Guia de Orquestração de Agentes e Skills
+
+Este arquivo orienta agentes de IA (Claude Code, Codex ou equivalentes) sobre como orquestrar as skills e scripts do `video-forge-ai` respeitando [`REGRAS.md`](REGRAS.md).
+
+## Fluxo Mestre
+
+```text
+Briefing (Portão 1)
+  ├── [Com referência]  → reference-ingestor → style-analyzer (Blueprint JSON/MD)
+  ├── [Sem referência]  → viral-factory (lê analytics/learnings.md + paletas_e_estilos.json)
+  ├── [Podcast / Entrevista] → podcast-clipper (podcast_cutter.py + ass_captions.py)
+  ├── [YouTube Longo]   → youtube-long-writer (youtube_long_script.schema.json)
+  └── [Minidrama]       → minidrama-director (Bíblia + Roteiro + Plano de Cenas)
+            ↓
+Portão 2 (Aprovação do Roteiro / Blueprint / Diálogos)
+            ↓
+Áudio primeiro: generate_voice.py  →  Mídia licenciada / build_assets.py / (IA opcional c/ prévia de custo)
+            ↓
+Portão 3 (Aprovação de Assets, Atribuições e Custos)
+            ↓
+  ├── [Minidrama / Cenas encadeadas] → frame-continuity (extract_last_frame.py)
+  ├── [Design sonoro]                → sound-designer (build_audio.py)
+  └── [Montagem / Render]            → render_map_short.py OU widescreen-assembler (assemble_video.py)
+            ↓
+Portão 4 (Preview de quadros-chave + revisão de mix)
+            ↓
+qa-reviewer (Portão 5 — Checklist técnico, legendas, cores BT.709, -14 LUFS)
+            ↓
+social-publisher (Portão 6 — local_only / draft / scheduled)
+            ↓
+analytics-optimizer → atualiza analytics/learnings.md para os próximos vídeos
+```
+
+## Mapa de Skills e Scripts
+
+| Skill | Quando acionar | Script(s) principal(is) | Schema(s) |
+| --- | --- | --- | --- |
+| `reference-ingestor` | Usuário envia URL (YT/IG/TT/FB/outros) ou arquivo local de referência | `scripts/fetch_reference.py` | — |
+| `style-analyzer` | Extrair Blueprint abstrato antiplágio do vídeo ingerido | `scripts/analyze_reference.py` | `schemas/style_blueprint.schema.json` |
+| `viral-factory` | Criar vídeo original curto (documentário, mapa, Vox, colagem, curiosidade, decupagem) | `scripts/fetch_media.py`, `scripts/fetch_broll.py`, `scripts/generate_voice.py`, `scripts/build_assets.py`, `scripts/remove_bg.py`, `scripts/render_map_short.py`, `scripts/run_pipeline.py` | `schemas/style_catalog.schema.json` |
+| `podcast-clipper` | Decupar podcast/entrevista em cortes `9:16` virais com legendas karaokê `.ass` | `scripts/podcast_cutter.py`, `scripts/ass_captions.py` | `schemas/podcast_edl.schema.json` |
+| `youtube-long-writer` | Roteiro longo PT-BR (ângulo, 3 títulos, thumbnail, abertura 30s e blocos de retenção) | `templates/youtube_longo_exemplo.json` | `schemas/youtube_long_script.schema.json` |
+| `minidrama-director` | Criar novelinha realista (arco dramático, diálogos, bíblia de continuidade) | — | `schemas/character_bible.schema.json`, `schemas/minidrama_script.schema.json` |
+| `frame-continuity` | Encadear cena N → cena N+1 usando último frame limpo | `scripts/extract_last_frame.py` | `schemas/scene_plan.schema.json` |
+| `sound-designer` | SFX, ambiência, ducking, cortes J/L, waveform PNG e master `-14 LUFS` | `scripts/build_audio.py`, `scripts/waveform_plot.py` | — |
+| `widescreen-assembler` | Montar `16:9` longo por segmentos, capítulos ou corte `9:16` dinâmico | `scripts/assemble_video.py` | `schemas/scene_plan.schema.json` |
+| `social-publisher` | Fila local, calendário ICS/CSV ou adaptadores oficiais opt-in | `scripts/social_queue.py`, `scripts/publish_adapters.py` | `schemas/schedule_queue.schema.json` |
+| `analytics-optimizer` | Importar métricas reais/CSV e atualizar `analytics/learnings.md` | `scripts/analytics_loop.py` | `schemas/metrics_report.schema.json` |
+| `qa-reviewer` | Validar tecnicamente e visualmente (folha de quadros, waveform, `-14 LUFS`) | `scripts/qa_check.py`, `scripts/contact_sheet.py`, `scripts/waveform_plot.py` + `pytest` | Todos |
+
+## Papéis Recomendados (Subagentes Lógicos)
+- **Pesquisador/Ingestor:** roda `fetch_reference.py`, `analyze_reference.py` e checa licenças de mídia externa (Wikimedia/NASA/Smithsonian/Pexels).
+- **Roteirista/Diretor:** consulta `analytics/learnings.md`, escreve roteiros originais ou minidramas e valida os Portões 1 e 2.
+- **Engenheiro de Mídia e Som:** gera voz primeiro, constrói assets procedurais, extrai último frame limpo e executa `build_audio.py`.
+- **Montador/Renderizador:** produz `--preview`, aguarda Portão 4, executa render/concatenação final BT.709.
+- **Auditor de QA:** valida checklist completo (sem sobreposição de texto, zonas seguras, `sfx_map.json` coerente, `-14 LUFS`, atribuições CC).
+- **Distribuidor/Analista:** gerencia fila local (`America/Bahia`), publica somente após Portão 6 e fecha o ciclo em `analytics/learnings.md`.
+
+## Regras Rápidas para Agentes
+1. Leia sempre `REGRAS.md` antes de iniciar um trabalho novo.
+2. Em caso de falha de download em rede social, execute `--check-update`, classifique o erro ao usuário e ofereça imediatamente o fallback de arquivo local — **não** tente contorno abusivo.
+3. No Windows, invoque scripts via Git Bash ou use os wrappers `.cmd` em `plugins/video-forge-ai/bin/`.
+4. Mantenha `analytics/learnings.md` livre de segredos ou dados pessoais sensíveis.
