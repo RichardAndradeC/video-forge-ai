@@ -1330,6 +1330,66 @@ class TestSchemaAndVoiceV26(unittest.TestCase):
             self.assertIs(fake_comm.SSL_CTX, orig_ctx)
             self.assertFalse(mp3.exists())
 
+    def test_synthesize_edge_tts_retry_behavior(self) -> None:
+        import asyncio
+        import ssl
+        from unittest import mock
+
+        import generate_voice
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mp3 = Path(tmpdir) / "voz.mp3"
+            attempts = {"n": 0}
+            sleeps: list[float] = []
+
+            async def fake_synth(*args: object, **kwargs: object):
+                attempts["n"] += 1
+                if attempts["n"] < 3:
+                    raise TimeoutError("socket read timed out")
+                return [{"text": "Olá", "start": 0.0, "end": 0.3, "duration": 0.3}]
+
+            async def fake_sleep(sec: float) -> None:
+                sleeps.append(sec)
+
+            with mock.patch.object(generate_voice, "synthesize_edge_tts", side_effect=fake_synth):
+                with mock.patch.object(asyncio, "sleep", side_effect=fake_sleep):
+                    res = asyncio.run(
+                        generate_voice.synthesize_edge_tts_with_retry(
+                            "Olá",
+                            mp3,
+                            voice="pt-BR-AntonioNeural",
+                            rate="+0%",
+                            pitch="+0Hz",
+                            retries=3,
+                            retry_delay_sec=1.5,
+                        )
+                    )
+            self.assertEqual(attempts["n"], 3)
+            self.assertEqual(sleeps, [1.5, 3.0])
+            self.assertEqual(len(res), 1)
+
+            # Erro SSL não deve fazer retry
+            ssl_attempts = {"n": 0}
+
+            async def fake_ssl_fail(*args: object, **kwargs: object):
+                ssl_attempts["n"] += 1
+                raise ssl.SSLCertVerificationError("CERTIFICATE_VERIFY_FAILED")
+
+            with mock.patch.object(generate_voice, "synthesize_edge_tts", side_effect=fake_ssl_fail):
+                with self.assertRaises(ssl.SSLCertVerificationError):
+                    asyncio.run(
+                        generate_voice.synthesize_edge_tts_with_retry(
+                            "Olá",
+                            mp3,
+                            voice="pt-BR-AntonioNeural",
+                            rate="+0%",
+                            pitch="+0Hz",
+                            retries=3,
+                            retry_delay_sec=1.0,
+                        )
+                    )
+            self.assertEqual(ssl_attempts["n"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -124,7 +124,29 @@ def classify_tts_error(exc: Exception) -> str:
     msg = f"{type(exc).__name__}: {exc}".lower()
     if "certificate" in msg or "ssl" in msg or "cert_verify_failed" in msg:
         return "ssl"
-    if any(tok in msg for tok in ("timeout", "dns", "nodename", "name or service", "connection", "network", "unreachable", "refused", "proxy", "403", "502", "503")):
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError, ConnectionError)) or any(
+        tok in msg
+        for tok in (
+            "timeout",
+            "timed out",
+            "dns",
+            "nodename",
+            "name or service",
+            "connection",
+            "network",
+            "unreachable",
+            "refused",
+            "reset",
+            "broken pipe",
+            "eof",
+            "proxy",
+            "403",
+            "429",
+            "502",
+            "503",
+            "504",
+        )
+    ):
         return "network"
     return "other"
 
@@ -249,6 +271,47 @@ async def synthesize_edge_tts(
             return await _run_edge_stream(edge_tts, init_kwargs, mp3_path)
         finally:
             aiohttp.ClientSession = orig_session  # type: ignore[assignment]
+
+
+async def synthesize_edge_tts_with_retry(
+    text: str,
+    mp3_path: Path,
+    *,
+    voice: str,
+    rate: str,
+    pitch: str,
+    insecure_ssl: bool = False,
+    retries: int = 3,
+    retry_delay_sec: float = 2.0,
+) -> list[dict[str, float | str]]:
+    """Executa `synthesize_edge_tts` com retry exponencial apenas para falhas transitórias de rede/timeout."""
+    max_attempts = max(1, int(retries))
+    last_exc: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return await synthesize_edge_tts(
+                text,
+                mp3_path,
+                voice=voice,
+                rate=rate,
+                pitch=pitch,
+                insecure_ssl=insecure_ssl,
+            )
+        except Exception as exc:
+            last_exc = exc
+            mp3_path.unlink(missing_ok=True)
+            if classify_tts_error(exc) != "network" or attempt >= max_attempts:
+                raise
+            wait_sec = max(0.0, float(retry_delay_sec)) * (2 ** (attempt - 1))
+            print(
+                f"[AVISO] Falha transitória no edge-tts (tentativa {attempt}/{max_attempts}): {exc}. "
+                f"Tentando novamente em {wait_sec:.1f}s...",
+                file=sys.stderr,
+            )
+            if wait_sec > 0:
+                await asyncio.sleep(wait_sec)
+    assert last_exc is not None
+    raise last_exc
 
 
 async def _run_edge_stream(
@@ -392,6 +455,18 @@ def main() -> int:
     parser.add_argument("--espeak-speed", type=int, default=165, help="Velocidade em palavras/min para espeak-ng/espeak.")
     parser.add_argument("--audio-in", default=None, help="Importa áudio externo (.wav/.mp3/.m4a) em vez de sintetizar.")
     parser.add_argument(
+        "--retries",
+        type=int,
+        default=3,
+        help="Número máximo de tentativas no edge-tts para falhas transitórias de rede/timeout (padrão: 3).",
+    )
+    parser.add_argument(
+        "--retry-delay",
+        type=float,
+        default=2.0,
+        help="Espera inicial em segundos antes do retry exponencial (padrão: 2.0).",
+    )
+    parser.add_argument(
         "--insecure-ssl",
         action="store_true",
         help="OPT-IN de depuração: desabilita verificação TLS no edge-tts (não use em produção).",
@@ -433,13 +508,15 @@ def main() -> int:
         mp3_path = out_dir / "voz.mp3"
         try:
             words = asyncio.run(
-                synthesize_edge_tts(
+                synthesize_edge_tts_with_retry(
                     text,
                     mp3_path,
                     voice=args.voice,
                     rate=args.rate,
                     pitch=args.pitch,
                     insecure_ssl=args.insecure_ssl,
+                    retries=args.retries,
+                    retry_delay_sec=args.retry_delay,
                 )
             )
             convert_to_wav48k(mp3_path, wav_path)
