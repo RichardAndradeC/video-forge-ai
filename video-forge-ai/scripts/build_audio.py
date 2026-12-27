@@ -237,7 +237,13 @@ def mix_project_audio(
 
     ffmpeg = find_ffmpeg()
     if ffmpeg:
-        ln_filter = build_two_pass_loudnorm_filter(pre_path, target_lufs=target_lufs, true_peak=max_tp, lra=9.0)
+        ln_filter = build_two_pass_loudnorm_filter(
+            pre_path,
+            target_lufs=target_lufs,
+            true_peak=max_tp,
+            lra=9.0,
+            trim_to_sec=total_dur,
+        )
         run_cmd(
             [
                 ffmpeg,

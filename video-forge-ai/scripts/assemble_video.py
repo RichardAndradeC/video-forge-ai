@@ -5,8 +5,8 @@ Subcomandos:
 - concat: valida e padroniza clipes (resolução, SAR 1:1, FPS, H.264 High yuv420p
   bt709, AAC 48 kHz estéreo, loudnorm) antes de concatenar em vídeo contínuo +
   exporta timestamps/capítulos.
-- reframe: gera corte vertical 9:16 a partir de master 16:9 com reenquadramento
-  dinâmico (`crop`/`scale`), nunca adicionando barras pretas nem esticando.
+- reframe: gera corte vertical 9:16 a partir de master 16:9 com crop estático
+  parametrizado por foco horizontal (`--focus-x`), sem barras pretas nem distorção.
 """
 
 from __future__ import annotations
@@ -60,8 +60,13 @@ def normalize_clip(
     cmd = [ffmpeg, "-y", "-i", str(src)]
     target_dur = float(meta.get("duration_sec") or 0.0)
     if meta["has_audio"]:
-        ln_filter = build_two_pass_loudnorm_filter(src, target_lufs=target_lufs, true_peak=-1.0, lra=9.0)
-        af_filter = f"{ln_filter},apad" if target_dur > 0 else ln_filter
+        af_filter = build_two_pass_loudnorm_filter(
+            src,
+            target_lufs=target_lufs,
+            true_peak=-1.0,
+            lra=9.0,
+            trim_to_sec=target_dur if target_dur > 0 else None,
+        )
     else:
         cmd.extend(["-f", "lavfi", "-i", f"anullsrc=channel_layout=stereo:sample_rate={sample_rate}"])
         af_filter = "anull"
@@ -287,6 +292,7 @@ def main() -> int:
     p_concat.add_argument("--out", required=True)
     p_concat.add_argument("--chapters-out", default=None)
     p_concat.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
+    p_concat.add_argument("--force", action="store_true", help="Permite exit code 0 mesmo se o QA reprovar (apenas rascunho).")
     p_concat.add_argument("--qa-report", default=None, help="Salva relatório JSON do QA neste caminho.")
 
     p_ref = sub.add_parser("reframe", help="Corta 16:9 para 9:16 sem barras pretas.")
@@ -296,6 +302,7 @@ def main() -> int:
     p_ref.add_argument("--duration", type=float, default=None)
     p_ref.add_argument("--focus-x", type=float, default=0.5)
     p_ref.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
+    p_ref.add_argument("--force", action="store_true", help="Permite exit code 0 mesmo se o QA reprovar (apenas rascunho).")
     p_ref.add_argument("--qa-report", default=None, help="Salva relatório JSON do QA neste caminho.")
 
     args = parser.parse_args()
@@ -307,12 +314,15 @@ def main() -> int:
         )
         print(f"[OK] Vídeo montado: {res['output']} ({res['clips_count']} clipes, {res['duration_sec']} s).")
         if not args.skip_qa:
-            run_media_qa(
+            qa = run_media_qa(
                 Path(res["output"]),
                 expected_format=args.format,
                 target_lufs=-14.0,
                 report_out=Path(args.qa_report).resolve() if args.qa_report else None,
             )
+            if not qa["passed"] and not args.force:
+                print("[QA] Bloqueado (Portão 5): corrija as falhas acima ou use --force para rascunho.")
+                return 1
         return 0
 
     res = reframe_to_vertical(
@@ -324,12 +334,15 @@ def main() -> int:
     )
     print(f"[OK] Reframe 9:16 concluído: {res['output']} (crop={res['crop']}).")
     if not args.skip_qa:
-        run_media_qa(
+        qa = run_media_qa(
             Path(res["output"]),
             expected_format="9:16",
             target_lufs=-14.0,
             report_out=Path(args.qa_report).resolve() if args.qa_report else None,
         )
+        if not qa["passed"] and not args.force:
+            print("[QA] Bloqueado (Portão 5): corrija as falhas acima ou use --force para rascunho.")
+            return 1
     return 0
 
 

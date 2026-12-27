@@ -396,10 +396,16 @@ def render_storyboard(
                 )
                 print(msg)
                 warnings.append(msg)
-            ln_filter = build_two_pass_loudnorm_filter(audio_path, target_lufs=-14.0, true_peak=-1.0, lra=9.0)
+            ln_filter = build_two_pass_loudnorm_filter(
+                audio_path,
+                target_lufs=-14.0,
+                true_peak=-1.0,
+                lra=9.0,
+                trim_to_sec=total_dur,
+            )
             audio_inputs = ["-i", str(audio_path)]
-            # Mede loudnorm ANTES do padding; depois completa com silêncio (apad) e trava em total_dur (sem -shortest!)
-            audio_filter = ["-af", f"{ln_filter},apad", "-t", f"{total_dur:.3f}"]
+            # Pad antes, mede e normaliza no mesmo stream >= 3.5s, corta depois em total_dur (sem -shortest!)
+            audio_filter = ["-af", ln_filter, "-t", f"{total_dur:.3f}"]
         else:
             audio_inputs = ["-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={total_dur:.3f}"]
             audio_filter = ["-t", f"{total_dur:.3f}"]
@@ -470,6 +476,7 @@ def main() -> int:
     parser.add_argument("--cover-out", default=None, help="Exporta PNG da capa extraída do frame inicial.")
     parser.add_argument("--dry-run", action="store_true", help="Mostra o plano de cenas sem renderizar.")
     parser.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
+    parser.add_argument("--force", action="store_true", help="Permite exit code 0 mesmo se o QA reprovar (apenas rascunho).")
     parser.add_argument("--qa-report", default=None, help="Salva relatório JSON do QA neste caminho.")
     args = parser.parse_args()
 
@@ -484,6 +491,10 @@ def main() -> int:
         qa_report_out=Path(args.qa_report).resolve() if args.qa_report else None,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    qa = result.get("qa")
+    if qa and not qa.get("passed") and not args.force:
+        print("[QA] Bloqueado (Portão 5): corrija as falhas acima ou use --force para rascunho.")
+        return 1
     return 0
 
 

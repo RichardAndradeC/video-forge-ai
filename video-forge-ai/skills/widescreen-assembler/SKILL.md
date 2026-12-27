@@ -1,6 +1,6 @@
 ---
 name: widescreen-assembler
-description: Monta vídeos longos 16:9 (1080p/4K) concatenando segmentos padronizados com capítulos/timestamps e gera cortes verticais 9:16 com reenquadramento dinâmico.
+description: Monta vídeos longos 16:9 (1080p/4K) concatenando segmentos padronizados com capítulos/timestamps e gera cortes verticais 9:16 com crop parametrizado por --focus-x.
 license: MIT
 compatibility: Python 3.11+, ffmpeg/ffprobe
 ---
@@ -18,7 +18,7 @@ Produzir com segurança vídeos longos em `16:9` a partir de múltiplos clipes c
      --out out/master_16x9.mp4 --chapters-out out/capitulos.txt
    ```
    Padroniza automaticamente resolução, `SAR 1:1`, FPS, `yuv420p bt709`, `AAC 48 kHz` estéreo e `-14 LUFS` antes de concatenar.
-2. **Corte vertical `9:16` com reenquadramento dinâmico:**
+2. **Corte vertical `9:16` com crop estático (`--focus-x`):**
    ```bash
    python scripts/assemble_video.py reframe \
      --input out/master_16x9.mp4 --out out/corte_9x16.mp4 \

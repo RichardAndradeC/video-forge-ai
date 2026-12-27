@@ -1,4 +1,4 @@
-# Dependências núcleo (100% grátis / local) — Python 3.11 ou 3.12
+# Dependências núcleo (100% grátis / local) — Python 3.11–3.13
 # yt-dlp encerrou suporte ao Python 3.10 em outubro/2026 (EOL).
 # Para instalar com suporte EJS (YouTube): pip install -r requirements.txt
 yt-dlp[default]>=2026.10.0

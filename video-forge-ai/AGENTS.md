@@ -45,13 +45,13 @@ analytics-optimizer → atualiza analytics/learnings.md para os próximos vídeo
 | `minidrama-director` | Criar novelinha realista (arco dramático, diálogos, bíblia de continuidade) | — | `schemas/character_bible.schema.json`, `schemas/minidrama_script.schema.json` |
 | `frame-continuity` | Encadear cena N → cena N+1 usando último frame limpo | `scripts/extract_last_frame.py` | `schemas/scene_plan.schema.json` |
 | `sound-designer` | SFX, ambiência, ducking, cortes J/L, waveform PNG e master `-14 LUFS` | `scripts/build_audio.py`, `scripts/waveform_plot.py` | — |
-| `widescreen-assembler` | Montar `16:9` longo por segmentos, capítulos ou corte `9:16` dinâmico | `scripts/assemble_video.py` | `schemas/scene_plan.schema.json` |
+| `widescreen-assembler` | Montar `16:9` longo por segmentos, capítulos ou corte `9:16` (`--focus-x`) | `scripts/assemble_video.py` | `schemas/scene_plan.schema.json` |
 | `social-publisher` | Fila local, calendário ICS/CSV ou adaptadores oficiais opt-in | `scripts/social_queue.py`, `scripts/publish_adapters.py` | `schemas/schedule_queue.schema.json` |
 | `analytics-optimizer` | Importar métricas reais/CSV e atualizar `analytics/learnings.md` | `scripts/analytics_loop.py` | `schemas/metrics_report.schema.json` |
-| `qa-reviewer` | Validar tecnicamente e visualmente (folha de quadros, waveform, `-14 LUFS`) | `scripts/qa_check.py`, `scripts/contact_sheet.py`, `scripts/waveform_plot.py` + `pytest` | Todos |
+| `qa-reviewer` | Validar tecnicamente e visualmente (folha de quadros, waveform, `-14 LUFS`) | `scripts/qa_check.py`, `scripts/contact_sheet.py`, `scripts/waveform_plot.py` + `unittest` | Todos |
 
 ## Papéis Recomendados (Subagentes Lógicos)
-- **Pesquisador/Ingestor:** roda `fetch_reference.py`, `analyze_reference.py` e checa licenças de mídia externa (Wikimedia/NASA/Smithsonian/Pexels).
+- **Pesquisador/Ingestor:** roda `fetch_reference.py`, `analyze_reference.py` e checa licenças de mídia externa (NASA/Wikimedia via `fetch_media.py`; Pexels/Pixabay opcionais via `fetch_broll.py`).
 - **Roteirista/Diretor:** consulta `analytics/learnings.md`, escreve roteiros originais ou minidramas e valida os Portões 1 e 2.
 - **Engenheiro de Mídia e Som:** gera voz primeiro, constrói assets procedurais, extrai último frame limpo e executa `build_audio.py`.
 - **Montador/Renderizador:** produz `--preview`, aguarda Portão 4, executa render/concatenação final BT.709.

@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from common import configure_utf8, save_json
+from common import configure_utf8, load_project_env, save_json
 
 USER_AGENT = "video-forge-ai/2.0 (broll fetcher)"
 
@@ -133,6 +133,7 @@ def main() -> int:
     parser.add_argument("--doctor", action="store_true", help="Mostra quais chaves opcionais estão configuradas.")
     args = parser.parse_args()
 
+    load_project_env()
     has_pexels = bool(os.environ.get("PEXELS_API_KEY"))
     has_pixabay = bool(os.environ.get("PIXABAY_API_KEY"))
 

@@ -809,5 +809,267 @@ class TestFFmpegIntegration(unittest.TestCase):
             self.assertEqual(meta["color_space"], "bt709")
 
 
+class TestBugFixesV24(unittest.TestCase):
+    def test_load_project_env_reads_dotenv_without_override(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_file = Path(tmpdir) / ".env"
+            env_file.write_text(
+                "# comentario\n"
+                "VF_TEST_KEY_A=\"valor_com_aspas\"\n"
+                "export VF_TEST_KEY_B='valor_simples'\n"
+                "VF_TEST_EXISTING=do_arquivo\n",
+                encoding="utf-8",
+            )
+            os.environ["VF_TEST_EXISTING"] = "do_ambiente"
+            os.environ.pop("VF_TEST_KEY_A", None)
+            os.environ.pop("VF_TEST_KEY_B", None)
+            try:
+                loaded = common.load_project_env(env_file)
+                self.assertEqual(loaded, [env_file])
+                self.assertEqual(os.environ.get("VF_TEST_KEY_A"), "valor_com_aspas")
+                self.assertEqual(os.environ.get("VF_TEST_KEY_B"), "valor_simples")
+                self.assertEqual(os.environ.get("VF_TEST_EXISTING"), "do_ambiente")
+            finally:
+                for k in ("VF_TEST_KEY_A", "VF_TEST_KEY_B", "VF_TEST_EXISTING"):
+                    os.environ.pop(k, None)
+
+    @unittest.skipUnless(common.find_ffmpeg() and common.find_ffprobe(), "FFmpeg/ffprobe não encontrados")
+    def test_short_audio_loudnorm_pad_before_trim_after(self) -> None:
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            for dur, trim_dur in ((0.9, 1.5), (1.2, 2.0)):
+                wav = tmp / f"short_{dur}.wav"
+                out_wav = tmp / f"norm_{dur}.wav"
+                common.run_cmd(
+                    [
+                        ffmpeg,
+                        "-y",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        f"sine=frequency=440:duration={dur}",
+                        "-af",
+                        "volume=0.05",
+                        "-ar",
+                        "48000",
+                        "-ac",
+                        "2",
+                        str(wav),
+                    ],
+                    check=True,
+                )
+                flt = common.build_two_pass_loudnorm_filter(wav, target_lufs=-14.0, trim_to_sec=trim_dur)
+                self.assertIn("apad=whole_dur=", flt)
+                self.assertIn(f"atrim=0:{trim_dur:.3f}", flt)
+                common.run_cmd(
+                    [ffmpeg, "-y", "-i", str(wav), "-af", flt, "-ar", "48000", "-ac", "2", str(out_wav)],
+                    check=True,
+                )
+                eb = qa_check.measure_loudness_ebur128(out_wav)
+                self.assertIsNotNone(eb["integrated_lufs"])
+                self.assertLessEqual(
+                    abs(float(eb["integrated_lufs"]) - (-14.0)),
+                    2.0,
+                    f"Loudness fora do alvo para {dur}s->{trim_dur}s: {eb}",
+                )
+
+    def test_qa_gate_exit_code_propagation(self) -> None:
+        from unittest import mock
+
+        fail_qa = {"passed": False, "checks": [{"check": "loudness_target", "passed": False, "detail": "I=-24"}]}
+        with mock.patch.object(render_comic_reel, "render_storyboard", return_value={"qa": fail_qa}):
+            with mock.patch("sys.argv", ["render_comic_reel.py", "dummy.json"]):
+                self.assertEqual(render_comic_reel.main(), 1)
+            with mock.patch("sys.argv", ["render_comic_reel.py", "dummy.json", "--force"]):
+                self.assertEqual(render_comic_reel.main(), 0)
+
+        with mock.patch.object(assemble_video, "concat_from_manifest", return_value={"output": "x.mp4", "clips_count": 1, "duration_sec": 1.0}):
+            with mock.patch.object(assemble_video, "run_media_qa", return_value=fail_qa):
+                with mock.patch("sys.argv", ["assemble_video.py", "concat", "--manifest", "m.json", "--out", "x.mp4"]):
+                    self.assertEqual(assemble_video.main(), 1)
+                with mock.patch("sys.argv", ["assemble_video.py", "concat", "--manifest", "m.json", "--out", "x.mp4", "--force"]):
+                    self.assertEqual(assemble_video.main(), 0)
+
+        with mock.patch.object(podcast_cutter, "load_json", return_value={"keep_segments": []}):
+            with mock.patch.object(podcast_cutter, "render_tight_vertical_cut", return_value=Path("x.mp4")):
+                with mock.patch.object(podcast_cutter, "run_media_qa", return_value=fail_qa):
+                    with mock.patch("sys.argv", ["podcast_cutter.py", "cut", "in.mp4", "--edl", "e.json", "--out", "x.mp4"]):
+                        self.assertEqual(podcast_cutter.main(), 1)
+                    with mock.patch("sys.argv", ["podcast_cutter.py", "cut", "in.mp4", "--edl", "e.json", "--out", "x.mp4", "--force"]):
+                        self.assertEqual(podcast_cutter.main(), 0)
+
+
+class TestDocsAndAdaptersV25(unittest.TestCase):
+    def test_ass_captions_wraps_into_two_balanced_lines(self) -> None:
+        import ass_captions
+
+        words = [
+            {"text": "Extraordinário", "start": 0.0, "end": 0.4},
+            {"text": "experimento", "start": 0.45, "end": 0.9},
+            {"text": "científico", "start": 1.15, "end": 1.6},
+            {"text": "brasileiro", "start": 1.6, "end": 2.1},
+        ]
+        wrapped = ass_captions.split_chunk_two_lines(words, max_chars_per_line=22)
+        self.assertEqual(len(wrapped), 2)
+        self.assertEqual(
+            [w["text"] for w in wrapped[0]],
+            ["Extraordinário", "experimento"],
+        )
+        self.assertEqual(
+            [w["text"] for w in wrapped[1]],
+            ["científico", "brasileiro"],
+        )
+
+        ass_text = ass_captions.build_ass_karaoke(words, width=1080, height=1920)
+        self.assertIn("WrapStyle: 2", ass_text)
+        dialogues = [ln for ln in ass_text.splitlines() if ln.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 1)
+        self.assertEqual(dialogues[0].count(r"\N"), 1)
+        self.assertIn(r"\kf40", dialogues[0])
+        # Pausa interna de 0.25s entre 'experimento' (0.9) e 'científico' (1.15) preservada após \N
+        self.assertIn(r"\k25", dialogues[0])
+
+    def test_tiktok_chunk_plan_rules(self) -> None:
+        mib = 1024 * 1024
+        self.assertEqual(publish_adapters.compute_tiktok_chunk_plan(10_000_000), (10_000_000, 1))
+        self.assertEqual(publish_adapters.compute_tiktok_chunk_plan(64 * mib), (64 * mib, 1))
+        self.assertEqual(publish_adapters.compute_tiktok_chunk_plan(155 * mib), (10 * mib, 15))
+        with self.assertRaises(ValueError):
+            publish_adapters.compute_tiktok_chunk_plan(0)
+
+    def test_youtube_dry_run_category_thumb_and_publish_at(self) -> None:
+        item = {
+            "platform": "youtube",
+            "title": "Teste YouTube",
+            "media_path": "out/video.mp4",
+            "mode": "scheduled",
+            "scheduled_for": "2026-08-10T18:30:00",
+            "category_id": "28",
+            "thumbnail_path": "out/thumb.png",
+            "gate_approved_by_user": True,
+        }
+        res = publish_adapters.publish_youtube(item, dry_run=True)
+        self.assertEqual(res["categoryId"], "28")
+        self.assertEqual(res["thumbnail_path"], "out/thumb.png")
+        self.assertEqual(res["privacyStatus"], "private")
+        self.assertIsNotNone(res["publishAt"])
+        self.assertIn("-03:00", res["publishAt"])
+
+    def test_tiktok_full_flow_mocked(self) -> None:
+        import os
+        import types
+        from unittest import mock
+
+        class FakeResponse:
+            def __init__(self, payload: dict[str, object]) -> None:
+                self._payload = payload
+
+            def raise_for_status(self) -> None:
+                return None
+
+            def json(self) -> dict[str, object]:
+                return self._payload
+
+        calls: list[tuple[str, str, dict[str, object]]] = []
+
+        def fake_post(url: str, **kwargs: object) -> FakeResponse:
+            calls.append(("POST", url, kwargs))
+            if url.endswith("/init/"):
+                return FakeResponse({"data": {"upload_url": "https://upload.tiktok.example/put", "publish_id": "pub_123"}})
+            if url.endswith("/status/fetch/"):
+                return FakeResponse({"data": {"status": "PUBLISH_COMPLETE"}})
+            raise AssertionError(f"Unexpected POST URL: {url}")
+
+        def fake_put(url: str, **kwargs: object) -> FakeResponse:
+            calls.append(("PUT", url, kwargs))
+            return FakeResponse({})
+
+        fake_requests = types.SimpleNamespace(post=fake_post, put=fake_put)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video = Path(tmpdir) / "clip.mp4"
+            video.write_bytes(b"0123456789abcdef")
+            item = {
+                "platform": "tiktok",
+                "title": "Teste TikTok",
+                "media_path": str(video),
+                "gate_approved_by_user": True,
+            }
+            with mock.patch.dict(os.environ, {"TIKTOK_ACCESS_TOKEN": "tok", "TIKTOK_POST_MODE": "direct_post"}):
+                with mock.patch.dict(sys.modules, {"requests": fake_requests}):
+                    res = publish_adapters.publish_tiktok(item, dry_run=False, poll_interval_sec=0.0, max_poll_attempts=2)
+
+        self.assertEqual(res["publish_id"], "pub_123")
+        self.assertEqual(res["chunks_uploaded"], 1)
+        self.assertEqual(res["status"]["status"], "PUBLISH_COMPLETE")
+        self.assertEqual([c[0] for c in calls], ["POST", "PUT", "POST"])
+        put_headers = calls[1][2]["headers"]
+        assert isinstance(put_headers, dict)
+        self.assertEqual(put_headers["Content-Range"], "bytes 0-15/16")
+
+    def test_instagram_full_flow_mocked(self) -> None:
+        import os
+        import types
+        from unittest import mock
+
+        class FakeResponse:
+            def __init__(self, payload: dict[str, object]) -> None:
+                self._payload = payload
+
+            def raise_for_status(self) -> None:
+                return None
+
+            def json(self) -> dict[str, object]:
+                return self._payload
+
+        def make_fake_requests(statuses: list[str]) -> types.SimpleNamespace:
+            idx = {"i": 0}
+            seq: list[tuple[str, str]] = []
+
+            def fake_post(url: str, **kwargs: object) -> FakeResponse:
+                seq.append(("POST", url))
+                if url.endswith("/media"):
+                    return FakeResponse({"id": "container_42"})
+                if url.endswith("/media_publish"):
+                    return FakeResponse({"id": "ig_post_99"})
+                raise AssertionError(f"Unexpected POST URL: {url}")
+
+            def fake_get(url: str, **kwargs: object) -> FakeResponse:
+                seq.append(("GET", url))
+                st = statuses[min(idx["i"], len(statuses) - 1)]
+                idx["i"] += 1
+                return FakeResponse({"status_code": st})
+
+            return types.SimpleNamespace(post=fake_post, get=fake_get, seq=seq)
+
+        env = {
+            "INSTAGRAM_ACCESS_TOKEN": "tok",
+            "INSTAGRAM_IG_USER_ID": "1784",
+            "INSTAGRAM_PUBLIC_MEDIA_BASE_URL": "https://cdn.example.com/videos",
+        }
+        item = {
+            "platform": "instagram",
+            "title": "Teste Reels",
+            "media_path": "out/reel.mp4",
+            "gate_approved_by_user": True,
+        }
+        fake_ok = make_fake_requests(["IN_PROGRESS", "FINISHED"])
+        with mock.patch.dict(os.environ, env):
+            with mock.patch.dict(sys.modules, {"requests": fake_ok}):
+                res = publish_adapters.publish_instagram(item, dry_run=False, poll_interval_sec=0.0, max_poll_attempts=4)
+        self.assertTrue(res["published"])
+        self.assertEqual(res["external_post_id"], "ig_post_99")
+        self.assertEqual([m for m, _ in fake_ok.seq], ["POST", "GET", "GET", "POST"])
+
+        fake_err = make_fake_requests(["ERROR"])
+        with mock.patch.dict(os.environ, env):
+            with mock.patch.dict(sys.modules, {"requests": fake_err}):
+                with self.assertRaises(RuntimeError):
+                    publish_adapters.publish_instagram(item, dry_run=False, poll_interval_sec=0.0, max_poll_attempts=2)
+
+
 if __name__ == "__main__":
     unittest.main()

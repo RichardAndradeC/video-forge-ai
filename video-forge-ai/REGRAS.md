@@ -41,11 +41,11 @@ Quando o usuário pedir explicitamente para rodar em **modo autônomo** (`script
 - **Legendas literais:** devem corresponder 100% à fala, respeitando zonas seguras (`9:16`: margens laterais ≥ `96px`, nada crítico abaixo de `y=1660px`; legendas de até 2 linhas).
 - **Cores e compatibilidade social:** exportação em `H.264 High`, `yuv420p` (`tv`, `bt709`), `SAR 1:1`, `AAC-LC 48 kHz` estéreo, `+faststart`.
 - **Loudness padrão:** alvo `-14 LUFS` integrado, `True Peak ≤ -1.0 dBFS` (ajustável via configuração). SFX devem pontuar a ação **sem** encobrir a voz.
-- **Sem barras pretas ou distorção:** ao adaptar `16:9` para `9:16`, use reenquadramento dinâmico (`crop`/`scale`), nunca estique a imagem nem preencha com faixas pretas preguiçosas.
+- **Sem barras pretas ou distorção:** ao adaptar `16:9` para `9:16`, use `crop`/`scale` parametrizado por `--focus-x`, nunca estique a imagem nem preencha com faixas pretas preguiçosas.
 - **Atribuição obrigatória:** toda imagem/mídia Creative Commons (ex.: CC BY 2.0) deve ter crédito registrado em `ATRIBUICOES.md` e na descrição/crédito do vídeo quando aplicável.
 
 ## 6. Compatibilidade Multiplataforma e Licenças
-- **Python 3.11–3.12** obrigatório (suporte ao Python 3.10 encerrado no `yt-dlp`).
+- **Python 3.11–3.13** suportado (suporte ao Python 3.10 encerrado no `yt-dlp`).
 - **Proibido caminhos absolutos pessoais** nos scripts (use sempre `pathlib.Path`).
 - **UTF-8 forçado no Windows:** defina `PYTHONUTF8=1` e `encoding="utf-8"` em leitura/escrita de arquivos.
 - **Não** use `os.kill(pid, 0)` no Windows para verificar se um processo está vivo (isso encerra o processo no Windows).

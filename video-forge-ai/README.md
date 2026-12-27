@@ -2,7 +2,7 @@
 
 Pipeline modular e multiplataforma para produção de **vídeos curtos virais (9:16)**, **minidramas realistas ("novelinhas")** e **vídeos longos widescreen (16:9)** — com ingestão multiplataforma antiplágio, áudio primeiro, encadeamento por último frame limpo, design sonoro normalizado (`-14 LUFS`), fila local de agendamento e loop opcional de aprendizado por métricas reais.
 
-> **100% grátis no núcleo:** funciona com `Python 3.11–3.12`, `ffmpeg`, `yt-dlp[default]`, `deno`, `edge-tts`, `Pillow`, `NumPy`, `Playwright` e fontes de mídia abertas (NASA, Wikimedia Commons, Smithsonian, Internet Archive, Pexels). Geradores pagos de imagem/vídeo e APIs oficiais de publicação/analytics são **totalmente opcionais (opt-in)** e sempre passam por prévia de custo e confirmação humana.
+> **100% grátis no núcleo:** funciona com `Python 3.11–3.13`, `ffmpeg`, `yt-dlp[default]`, `deno`, `edge-tts`, `Pillow`, `NumPy`, `Playwright`, busca automática via **NASA** e **Wikimedia Commons** (`fetch_media.py`) e B-roll opcional **Pexels/Pixabay** com chave gratuita (`fetch_broll.py`). Fontes como Smithsonian Open Access e Internet Archive estão listadas apenas para download manual em `assets/guides/fontes_licenciadas.md`. Geradores pagos de imagem/vídeo e APIs oficiais de publicação/analytics são **totalmente opcionais (opt-in)** e sempre passam por prévia de custo e confirmação humana.
 
 ---
 
@@ -14,7 +14,7 @@ Pipeline modular e multiplataforma para produção de **vídeos curtos virais (9
    - **Módulo A — Ingestor Multiplataforma (sem plágio):** YouTube, Instagram, TikTok (detecta carrossel `/photo/`), Facebook, Vimeo/X/Twitch/outros via `yt-dlp`, URLs diretas e arquivos locais, com fallback imediato, `curl_cffi` opcional e cookies estritamente opt-in.
    - **Módulo B — Fábrica de Vídeos Virais Originais:** roteiros ≤ ~90 palavras, hooks, open loops, zonas seguras `9:16` e renderização MapLibre/HTML/SVG.
    - **Módulo C — Gerador de Minidramas Realistas:** bíblia de continuidade, diálogos naturais, direção corporal/câmera, encadeamento por **último frame limpo** (`extract_last_frame.py`) e mixagem cinematográfica com SFX + ducking.
-   - **Módulo D — Pipeline Dual-Format (`9:16` e `16:9`):** normalização e concatenação sem dessincronia, capítulos/timestamps e cortes verticais com reenquadramento dinâmico (`assemble_video.py`).
+   - **Módulo D — Pipeline Dual-Format (`9:16` e `16:9`):** normalização e concatenação sem dessincronia, capítulos/timestamps e cortes verticais com crop estático parametrizado por foco (`--focus-x` em `assemble_video.py`).
    - **Módulo E — Redes Sociais e Loop de Aprendizado:** fila local e calendário desde o dia 1 (`America/Bahia`), importador CSV de métricas e adaptadores oficiais opt-in para YouTube Data/Analytics API, TikTok Content Posting API e Instagram Graph API.
    - **Módulo F — Setup, Governança e Testes:** setup idempotente multiplataforma, portões de aprovação em `REGRAS.md`, checklist de QA e suíte `unittest` (compatível com `pytest`).
 
@@ -24,7 +24,7 @@ Pipeline modular e multiplataforma para produção de **vídeos curtos virais (9
 
 | Ferramenta | Obrigatória? | Versão / Observação |
 | --- | --- | --- |
-| **Python** | Sim | **3.11 ou 3.12** (`yt-dlp` encerrou suporte ao Python 3.10 em out/2026) |
+| **Python** | Sim | **3.11–3.13** (`yt-dlp` encerrou suporte ao Python 3.10 em out/2026) |
 | **FFmpeg / ffprobe** | Sim | Qualquer build recente com `libx264`, `aac` e filtro `loudnorm` |
 | **yt-dlp[default]** | Sim | Mantém `yt-dlp-ejs` para YouTube; atualize com frequência |
 | **Deno** | Sim (YouTube) | Runtime JS/EJS padrão do `yt-dlp` (`>= 2.3.0`) |
@@ -138,7 +138,7 @@ python scripts/assemble_video.py concat \
   --manifest templates/scene_plan_exemplo.json \
   --format 16:9 --out out/master_16x9.mp4 --chapters-out out/capitulos.txt
 
-# Gerar corte vertical 9:16 com reenquadramento dinâmico (nunca barras pretas)
+# Gerar corte vertical 9:16 com crop estático parametrizado por foco horizontal (nunca barras pretas)
 python scripts/assemble_video.py reframe \
   --input out/master_16x9.mp4 --out out/corte_9x16.mp4 \
   --start 0 --duration 45 --focus-x 0.5

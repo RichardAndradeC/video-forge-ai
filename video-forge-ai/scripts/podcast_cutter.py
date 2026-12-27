@@ -463,6 +463,7 @@ def main() -> int:
     p_cut.add_argument("--out", required=True)
     p_cut.add_argument("--focus-x", type=float, default=0.5)
     p_cut.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
+    p_cut.add_argument("--force", action="store_true", help="Permite exit code 0 mesmo se o QA reprovar (apenas rascunho).")
     p_cut.add_argument("--qa-report", default=None, help="Salva relatório JSON do QA neste caminho.")
 
     args = parser.parse_args()
@@ -509,12 +510,15 @@ def main() -> int:
     )
     print(f"[OK] Corte vertical sem silêncios salvo em: {out_file}")
     if not args.skip_qa:
-        run_media_qa(
+        qa = run_media_qa(
             out_file,
             expected_format="9:16",
             target_lufs=-14.0,
             report_out=Path(args.qa_report).resolve() if args.qa_report else None,
         )
+        if not qa["passed"] and not args.force:
+            print("[QA] Bloqueado (Portão 5): corrija as falhas acima ou use --force para rascunho.")
+            return 1
     return 0
 
 

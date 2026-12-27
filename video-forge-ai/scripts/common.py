@@ -16,12 +16,60 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMAS_DIR = REPO_ROOT / "schemas"
 FONTS_DIR = REPO_ROOT / "assets" / "fonts"
+MIN_LOUDNORM_SEC = 3.5
+
+
+def load_project_env(env_path: Path | None = None, *, override: bool = False) -> list[Path]:
+    """Carrega `.env` (via python-dotenv ou parser stdlib) sem sobrescrever variáveis já definidas."""
+    if env_path is not None:
+        candidates = [env_path]
+    else:
+        seen: set[Path] = set()
+        candidates = []
+        for cand in (REPO_ROOT / ".env", Path.cwd() / ".env"):
+            resolved = cand.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                candidates.append(resolved)
+
+    loaded: list[Path] = []
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            from dotenv import load_dotenv  # type: ignore
+
+            load_dotenv(dotenv_path=path, override=override)
+            loaded.append(path)
+            continue
+        except ImportError:
+            pass
+        for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if not key:
+                continue
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+                val = val[1:-1]
+            if override or key not in os.environ:
+                os.environ[key] = val
+        loaded.append(path)
+    return loaded
 
 
 def configure_utf8() -> None:
-    """Garante saída UTF-8 no Windows (evita UnicodeEncodeError em cp1252)."""
+    """Garante saída UTF-8 no Windows e carrega `.env` automaticamente se existir."""
     os.environ.setdefault("PYTHONUTF8", "1")
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+    load_project_env()
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             try:
@@ -217,6 +265,17 @@ def parse_loudnorm_json(stderr: str) -> dict[str, Any] | None:
         return None
 
 
+def _safe_media_duration(media_path: Path) -> float | None:
+    if not media_path.exists():
+        return None
+    try:
+        meta = probe_media(media_path)
+        dur = float(meta.get("duration_sec") or 0.0)
+        return dur if dur > 0 else None
+    except Exception:
+        return None
+
+
 def measure_loudnorm_stats(
     media_path: Path,
     *,
@@ -225,8 +284,9 @@ def measure_loudnorm_stats(
     lra: float = 9.0,
     start_sec: float | None = None,
     duration_sec: float | None = None,
+    pad_to_sec: float | None = None,
 ) -> dict[str, Any] | None:
-    """Executa a 1ª passada de `loudnorm` para medir I, TP, LRA, thresh e offset reais."""
+    """Executa a 1ª passada de `loudnorm` (com padding prévio se curto) para medir I, TP, LRA, thresh e offset reais."""
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
         return None
@@ -236,16 +296,9 @@ def measure_loudnorm_stats(
     cmd.extend(["-i", str(media_path)])
     if duration_sec is not None:
         cmd.extend(["-t", f"{duration_sec:.3f}"])
-    cmd.extend(
-        [
-            "-vn",
-            "-af",
-            f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}:print_format=json",
-            "-f",
-            "null",
-            "-",
-        ]
-    )
+    ln_measure = f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}:print_format=json"
+    af = f"apad=whole_dur={pad_to_sec:.3f},{ln_measure}" if pad_to_sec and pad_to_sec > 0 else ln_measure
+    cmd.extend(["-vn", "-af", af, "-f", "null", "-"])
     proc = run_cmd(cmd, check=False, timeout=300)
     return parse_loudnorm_json(proc.stderr or "")
 
@@ -258,9 +311,20 @@ def build_two_pass_loudnorm_filter(
     lra: float = 9.0,
     start_sec: float | None = None,
     duration_sec: float | None = None,
+    pad_to_sec: float | None = None,
+    trim_to_sec: float | None = None,
     fallback_stats: dict[str, Any] | None = None,
 ) -> str:
-    """Retorna filtro `loudnorm` linear de 2ª passada (cai para 1 passada só se falhar/silêncio)."""
+    """Retorna filtro `loudnorm` linear de 2ª passada seguro para clipes < 3s (pad antes, mede, normaliza, corta depois)."""
+    effective_dur = duration_sec if duration_sec is not None else _safe_media_duration(media_path)
+    cut_dur = trim_to_sec if trim_to_sec is not None else effective_dur
+
+    eff_pad = pad_to_sec
+    if eff_pad is None and effective_dur is not None:
+        needs_pad = effective_dur < MIN_LOUDNORM_SEC or (cut_dur is not None and cut_dur > effective_dur)
+        if needs_pad:
+            eff_pad = max(MIN_LOUDNORM_SEC, float(cut_dur or 0.0), float(effective_dur))
+
     stats = fallback_stats
     if stats is None:
         stats = measure_loudnorm_stats(
@@ -270,22 +334,31 @@ def build_two_pass_loudnorm_filter(
             lra=lra,
             start_sec=start_sec,
             duration_sec=duration_sec,
+            pad_to_sec=eff_pad,
         )
-    if not stats:
-        return f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}"
-    try:
-        m_i = float(stats["input_i"])
-        m_tp = float(stats["input_tp"])
-        m_lra = float(stats["input_lra"])
-        m_th = float(stats["input_thresh"])
-        offset = float(stats.get("target_offset", 0.0))
-        if any(str(v).lower() in {"nan", "inf", "-inf"} for v in (m_i, m_tp, m_lra, m_th, offset)):
-            return f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}"
-        return (
-            f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}"
-            f":measured_I={m_i:.2f}:measured_TP={m_tp:.2f}:measured_LRA={m_lra:.2f}"
-            f":measured_thresh={m_th:.2f}:offset={offset:.2f}:linear=true"
-        )
-    except (KeyError, ValueError, TypeError):
-        return f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}"
+
+    base_ln = f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}"
+    ln_filter = base_ln
+    if stats:
+        try:
+            m_i = float(stats["input_i"])
+            m_tp = float(stats["input_tp"])
+            m_lra = float(stats["input_lra"])
+            m_th = float(stats["input_thresh"])
+            offset = float(stats.get("target_offset", 0.0))
+            if not any(str(v).lower() in {"nan", "inf", "-inf"} for v in (m_i, m_tp, m_lra, m_th, offset)):
+                ln_filter = (
+                    f"{base_ln}"
+                    f":measured_I={m_i:.2f}:measured_TP={m_tp:.2f}:measured_LRA={m_lra:.2f}"
+                    f":measured_thresh={m_th:.2f}:offset={offset:.2f}:linear=true"
+                )
+        except (KeyError, ValueError, TypeError):
+            ln_filter = base_ln
+
+    if eff_pad and eff_pad > 0:
+        chain = f"apad=whole_dur={eff_pad:.3f},{ln_filter}"
+        if cut_dur is not None and cut_dur > 0:
+            chain += f",atrim=0:{cut_dur:.3f},asetpts=PTS-STARTPTS"
+        return chain
+    return ln_filter
 

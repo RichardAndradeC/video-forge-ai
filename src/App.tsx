@@ -3,8 +3,27 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Check, Copy, Film, FolderGit2, Layers, Lock, ShieldCheck, Terminal } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Film,
+  FolderGit2,
+  Layers,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  Type,
+  Volume2,
+} from 'lucide-react';
 import { useState } from 'react';
+
+const STATS = [
+  { value: '24', label: 'Scripts Python' },
+  { value: '13', label: 'Skills (SKILL.md)' },
+  { value: '7', label: 'Estilos · 10 Schemas' },
+  { value: '50', label: 'Testes (6 FFmpeg reais)' },
+];
 
 const MODULES = [
   {
@@ -16,53 +35,204 @@ const MODULES = [
   {
     code: 'B',
     title: 'Fábrica Viral Original',
-    desc: 'Template documental completo, catálogo de 7 estilos/paletas (incl. comic_story_2d), busca NASA/Wikimedia, B-roll opcional e recorte local.',
+    desc: 'Template documental completo, catálogo de 7 estilos, render --png lossless com marcador <!-- VF_CONFIG -->, NASA/Wikimedia automáticos (Smithsonian/IA só em guia manual) e recorte local.',
     files: 'fetch_media.py · fetch_broll.py · remove_bg.py · render_map_short.py',
   },
   {
     code: 'C',
     title: 'Minidramas, Comic 2D e Podcast',
-    desc: 'Scene Chaining, histórias ilustradas em 2ª pessoa (capa bold, prompts consistentes e animação 2.5D sem API paga), cortes de podcast e legendas .ass.',
-    files: 'extract_last_frame.py · render_comic_reel.py · podcast_cutter.py · ass_captions.py',
+    desc: 'Rejeição relativa de fade-out no Scene Chaining, capa estática Bangers/Anton (--bg sem perder frame), animação 2.5D sem -shortest, karaokê .ass de até 2 linhas (\\N) com pausas \\k e score viral por transcrição.',
+    files: 'extract_last_frame.py · build_comic_cover.py · render_comic_reel.py · podcast_cutter.py · ass_captions.py',
   },
   {
     code: 'D',
     title: 'Dual-Format e YouTube Longo',
-    desc: 'Concatenação BT.709 / 48 kHz com capítulos, cortes 9:16 sem barras pretas e roteirização longa PT-BR (3 títulos, thumb e abertura de 30s).',
+    desc: 'Concatenação BT.709 / tv / 48 kHz com apad + -t, reframe estático via --focus-x (sem barras/distorção), capítulos e roteirização longa PT-BR.',
     files: 'assemble_video.py · youtube_longo_exemplo.json',
   },
   {
     code: 'E',
     title: 'Redes Sociais e Métricas',
-    desc: 'Fila local (America/Bahia) + ICS/CSV no dia 1, adaptadores oficiais opt-in (YT/TikTok/IG) e atualização de analytics/learnings.md.',
+    desc: 'Fila local (America/Bahia) com escape RFC 5545 e ZoneInfo/tzdata, adaptadores completos (YT OAuth refresh + thumb, TikTok chunks 5–64 MB + polling, IG poll + media_publish) e analytics/learnings.md.',
     files: 'social_queue.py · publish_adapters.py · analytics_loop.py',
   },
   {
     code: 'F',
-    title: 'Setup, Modo --auto e QA Visual',
-    desc: 'Orquestrador (--auto), roteador por tipo de vídeo, auditoria BT.709/LUFS, folha de quadros PNG, waveform/SFX e suíte de testes automatizados.',
-    files: 'run_pipeline.py · qa_check.py · contact_sheet.py · waveform_plot.py',
+    title: 'Setup, Loudnorm 2x e QA Global',
+    desc: 'Auto-load de .env, loudnorm 2 passadas em áudio curto (pad antes / corte depois), Portão 5 bloqueando exit code 1 (--force p/ rascunho) e smoke tests reais com FFmpeg.',
+    files: 'common.py · run_pipeline.py · qa_check.py · contact_sheet.py · waveform_plot.py',
   },
 ];
 
-const PUSH_COMMANDS = `cd video-forge-ai
-git init -b main
+type ChangeVersion = 'all' | 'v2.5' | 'v2.4' | 'v2.3' | 'v2.2' | 'v2.1';
+
+const RECENT_CHANGES: Array<{
+  version: Exclude<ChangeVersion, 'all'>;
+  scope: string;
+  summary: string;
+}> = [
+  {
+    version: 'v2.5',
+    scope: 'publish_adapters.py',
+    summary: 'Fluxos completos: YouTube (refresh OAuth, thumbnail, categoryId e publishAt com fuso), TikTok (PUT chunks 5–64 MB + polling) e Instagram (poll status_code + media_publish).',
+  },
+  {
+    version: 'v2.5',
+    scope: 'ass_captions.py',
+    summary: 'Quebra equilibrada em até 2 linhas via \\N (WrapStyle: 2) preservando \\k e \\kf entre linhas.',
+  },
+  {
+    version: 'v2.5',
+    scope: 'Docs × Código',
+    summary: 'Alinhados Python 3.11–3.13, crop estático --focus-x, fontes automáticas (NASA/Wikimedia) vs manuais (Smithsonian/IA) e testes atualizados.',
+  },
+  {
+    version: 'v2.4',
+    scope: 'common.py · Loudnorm curto',
+    summary: 'Áudio < 3,5 s agora aplica pad antes das 2 passadas do loudnorm e atrim depois, entregando -14 LUFS consistentes.',
+  },
+  {
+    version: 'v2.4',
+    scope: 'common.py · .env',
+    summary: 'load_project_env() carrega automaticamente o .env (python-dotenv com fallback stdlib, sem sobrescrever variáveis já definidas).',
+  },
+  {
+    version: 'v2.4',
+    scope: 'Portão 5 (QA)',
+    summary: 'render_comic_reel.py, assemble_video.py e podcast_cutter.py retornam exit code 1 quando o QA reprova (use --force para rascunho).',
+  },
+  {
+    version: 'v2.3',
+    scope: 'extract_last_frame.py',
+    summary: 'Rejeita frames no meio de fade-out via mediana relativa (65%) e tendência de queda na cauda.',
+  },
+  {
+    version: 'v2.3',
+    scope: 'render_map_short.py',
+    summary: 'Modo --png lossless, limpeza de .render_stage/assets, marcador <!-- VF_CONFIG -->, BrokenPipeError e apad + -t.',
+  },
+  {
+    version: 'v2.3',
+    scope: 'ass_captions.py',
+    summary: 'Sanitiza sobreposições do Whisper, quebra por pontuação/pausa/duração e insere \\k<gap> em pausas internas.',
+  },
+  {
+    version: 'v2.3',
+    scope: 'podcast_cutter.py',
+    summary: 'Pontuação viral real via transcrição (--words / --srt) e marcação honesta default_no_transcript sem legenda.',
+  },
+  {
+    version: 'v2.3',
+    scope: 'fetch_media.py',
+    summary: 'Filtro de licença com regex de fronteira de palavra: libera "licence" britânico e bloqueia NC/ND/Fair Use.',
+  },
+  {
+    version: 'v2.3',
+    scope: 'social_queue.py',
+    summary: 'Escape RFC 5545 em SUMMARY/DESCRIPTION no .ics e fuso da fila via ZoneInfo (tzdata no Windows).',
+  },
+  {
+    version: 'v2.3',
+    scope: 'Todos os renders + QA',
+    summary: 'Tag -color_range tv em todo vídeo H.264 BT.709 e QA automático (run_media_qa) em comic, podcast e assemble.',
+  },
+  {
+    version: 'v2.3',
+    scope: 'README.md + Testes',
+    summary: 'README da raiz simplificado como ponto único de navegação e 5 smoke tests de integração com FFmpeg real.',
+  },
+  {
+    version: 'v2.2',
+    scope: 'build_comic_cover.py',
+    summary: 'Corrigido --bg em imagem única (sem -ss descartando o único frame), capa opaca e validação de arquivo gerado.',
+  },
+  {
+    version: 'v2.2',
+    scope: 'render_comic_reel.py · assemble_video.py',
+    summary: 'Removido -shortest; adicionados apad + -t explícito, aviso de divergência e --words palavras.json.',
+  },
+  {
+    version: 'v2.2',
+    scope: 'ass_captions.py',
+    summary: 'Corrigido carry de arredondamento em format_ass_time() (ex.: 59.996s → 0:01:00.00).',
+  },
+  {
+    version: 'v2.2',
+    scope: 'Áudio · Fontes OFL',
+    summary: 'Loudnorm linear em 2 passadas em todos os pipelines + 4 fontes SIL OFL 1.1 empacotadas em assets/fonts/.',
+  },
+  {
+    version: 'v2.1',
+    scope: 'Modo comic_story_2d',
+    summary: 'Novo estilo 100% Python + FFmpeg (prompts consistentes, capa bold, animação 2.5D e roteador em AGENTS.md).',
+  },
+];
+
+const BUNDLED_FONTS = [
+  { name: 'Bangers', file: 'Bangers-Regular.ttf', role: 'Onomatopeias e destaque comic' },
+  { name: 'Anton', file: 'Anton-Regular.ttf', role: 'Títulos bold e selos de capa' },
+  { name: 'Inter', file: 'Inter[opsz,wght].ttf', role: 'Legendas karaokê e corpo' },
+  { name: 'Oswald', file: 'Oswald[wght].ttf', role: 'Títulos editoriais e mapas' },
+];
+
+const STYLES_CATALOG = [
+  'colagem_documental',
+  'vox_editorial',
+  'gravura_bw_acento',
+  'documentario_dramatico',
+  'papel_camadas',
+  'minimalismo_tech',
+  'comic_story_2d',
+];
+
+const SNIPPETS = {
+  tests: {
+    label: 'Testes & QA',
+    code: `cd video-forge-ai
+python3 -m unittest discover -s tests -v
+# Inclui 6 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass e áudio curto -14 LUFS)
+# Resultado atual: 50 testes (48 aprovados, 2 pulados sem Pillow/NumPy neste container)`,
+  },
+  comic: {
+    label: 'Comic 2D + Podcast',
+    code: `cd video-forge-ai
+# Capa estática 100% opaca com fonte Bangers/Anton empacotada
+python scripts/build_comic_cover.py --top "NEM PERDEU" --accent "O FÔLEGO!" --bg fundo.png --out out/capa.png
+
+# Reel 2.5D sincronizado por palavras.json + loudnorm 2 passadas + QA automático
+python scripts/render_comic_reel.py templates/comic_story_exemplo.json --audio work/mix.wav --words work/palavras.json --out out/comic_reel.mp4
+
+# Cortes de podcast com pontuação real de ganchos via SRT ou palavras.json
+python scripts/podcast_cutter.py analyze raw/podcast.mp4 --srt work/legendas.srt --out-edl work/edl.json
+python scripts/podcast_cutter.py cut raw/podcast.mp4 --edl work/edl.json --out out/corte_9x16.mp4`,
+  },
+  github: {
+    label: 'Git / Publicação',
+    code: `git status
 git add .
-git commit -m "feat: release video-forge-ai v2.1.0"
+git commit -m "feat: release video-forge-ai v2.5.0 (adaptadores completos, .ass 2 linhas e alinhamento docs)"
+git push origin main
 
-# Opção 1 — GitHub CLI (repositório privado):
-gh repo create video-forge-ai --private --source=. --remote=origin --push
+# Observação: public/assets/aistudio/ já está no .gitignore
+# Para tornar o repositório público no GitHub: Settings → Danger Zone → Change visibility`,
+  },
+} as const;
 
-# Opção 2 — Remoto manual:
-# git remote add origin https://github.com/SEU_USUARIO/video-forge-ai.git
-# git push -u origin main`;
+type SnippetKey = keyof typeof SNIPPETS;
 
 export default function App() {
+  const [versionFilter, setVersionFilter] = useState<ChangeVersion>('all');
+  const [activeSnippet, setActiveSnippet] = useState<SnippetKey>('tests');
   const [copied, setCopied] = useState(false);
+
+  const filteredChanges =
+    versionFilter === 'all'
+      ? RECENT_CHANGES
+      : RECENT_CHANGES.filter((item) => item.version === versionFilter);
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(PUSH_COMMANDS);
+      await navigator.clipboard.writeText(SNIPPETS[activeSnippet].code);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -74,9 +244,9 @@ export default function App() {
     <main className="min-h-screen bg-[#F4F0E8] text-[#29292B] antialiased">
       <div className="mx-auto max-w-5xl px-6 py-12 md:py-16">
         <header className="border-b-2 border-[#29292B] pb-8">
-          <div className="flex flex-wrap items-center gap-3 text-xs font-mono uppercase tracking-[0.18em] text-[#29292B]/70">
+          <div className="flex flex-wrap items-center gap-3 text-xs font-mono uppercase tracking-[0.16em] text-[#29292B]/70">
             <span className="inline-flex items-center gap-1.5 border border-[#29292B] bg-[#E5D64B] px-2.5 py-1 font-bold text-[#29292B]">
-              <Lock className="h-3.5 w-3.5" /> Privado · MIT
+              <Sparkles className="h-3.5 w-3.5" /> v2.5.0 · MIT
             </span>
             <span className="inline-flex items-center gap-1.5">
               <FolderGit2 className="h-3.5 w-3.5" /> /video-forge-ai
@@ -84,15 +254,34 @@ export default function App() {
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="h-3.5 w-3.5" /> Núcleo 100% grátis
             </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Volume2 className="h-3.5 w-3.5" /> BT.709/tv · -14 LUFS
+            </span>
           </div>
           <h1 className="mt-5 font-serif text-4xl font-bold tracking-tight md:text-5xl">
             video-forge-ai
           </h1>
-          <p className="mt-3 max-w-2xl text-base leading-relaxed text-[#29292B]/80">
-            Repositório modular pronto para publicação no GitHub, consolidando o pipeline documental
-            do Canal de Suez, arquitetura <em>clean-room</em> compatível com plugins Claude Code /
-            Codex e Gemini/Antigravity, 13 skills, 24 scripts Python, 10 schemas JSON, catálogo de 7 estilos (incl. Comic 2D), guias e testes automatizados.
+          <p className="mt-3 max-w-3xl text-base leading-relaxed text-[#29292B]/80">
+            Pipeline modular em <strong>Python + FFmpeg</strong> para vídeos curtos virais (9:16),
+            storytelling <strong>Comic 2D</strong>, minidramas realistas, cortes de podcast e vídeos
+            longos widescreen (16:9). Compatível com Claude Code / Codex e Gemini / Antigravity,
+            com fontes SIL OFL empacotadas, QA automático em todos os renderizadores e{' '}
+            <strong>README.md da raiz</strong> enxugado para apontar ao guia interno como fonte única.
           </p>
+
+          <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {STATS.map((stat) => (
+              <div
+                key={stat.label}
+                className="border-2 border-[#29292B] bg-[#EAE5D8] px-4 py-3"
+              >
+                <dt className="font-mono text-[11px] uppercase tracking-wider text-[#29292B]/70">
+                  {stat.label}
+                </dt>
+                <dd className="mt-1 font-serif text-2xl font-bold leading-none">{stat.value}</dd>
+              </div>
+            ))}
+          </dl>
         </header>
 
         <section className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
@@ -122,10 +311,116 @@ export default function App() {
           ))}
         </section>
 
+        <section className="mt-10 border-2 border-[#29292B] bg-[#EAE5D8] p-6 shadow-[5px_5px_0_#29292B]">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#29292B]/25 pb-4">
+            <h2 className="flex items-center gap-2 font-serif text-xl font-bold">
+              <CheckCircle2 className="h-5 w-5 text-[#29292B]" />
+              Correções e melhorias recentes
+            </h2>
+            <div className="flex flex-wrap gap-1.5 font-mono text-xs">
+              {(['all', 'v2.5', 'v2.4', 'v2.3', 'v2.2', 'v2.1'] as const).map((ver) => (
+                <button
+                  key={ver}
+                  type="button"
+                  onClick={() => setVersionFilter(ver)}
+                  className={`border border-[#29292B] px-2.5 py-1 uppercase transition ${
+                    versionFilter === ver
+                      ? 'bg-[#29292B] text-[#E5D64B]'
+                      : 'bg-[#F4F0E8] text-[#29292B] hover:bg-[#E5D64B]'
+                  }`}
+                >
+                  {ver === 'all' ? 'Todas' : ver}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <ul className="mt-4 divide-y divide-[#29292B]/15">
+            {filteredChanges.map((item) => (
+              <li
+                key={`${item.version}-${item.scope}`}
+                className="flex flex-col gap-1 py-2.5 text-sm sm:flex-row sm:items-baseline sm:gap-3"
+              >
+                <span className="inline-block w-fit shrink-0 border border-[#29292B] bg-[#F4F0E8] px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[#C94850]">
+                  {item.version}
+                </span>
+                <span className="shrink-0 font-mono text-xs font-bold text-[#29292B]">
+                  {item.scope}
+                </span>
+                <span className="text-[#29292B]/80">{item.summary}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="mt-8 grid gap-5 md:grid-cols-2">
+          <div className="border-2 border-[#29292B] bg-[#EAE5D8] p-5">
+            <h2 className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-widest text-[#C94850]">
+              <Type className="h-4 w-4" /> Fontes SIL OFL 1.1 empacotadas
+            </h2>
+            <p className="mt-1.5 text-xs text-[#29292B]/70">
+              Injetadas via <code>:fontsdir=assets/fonts</code> (tipografia idêntica em Windows, macOS e Linux).
+            </p>
+            <ul className="mt-3 space-y-2 text-sm">
+              {BUNDLED_FONTS.map((font) => (
+                <li
+                  key={font.file}
+                  className="flex items-baseline justify-between gap-2 border-b border-[#29292B]/15 pb-1.5 last:border-b-0"
+                >
+                  <span className="font-bold">{font.name}</span>
+                  <span className="text-right text-xs text-[#29292B]/75">{font.role}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="border-2 border-[#29292B] bg-[#EAE5D8] p-5">
+            <h2 className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-widest text-[#C94850]">
+              <Film className="h-4 w-4" /> Catálogo de 7 estilos
+            </h2>
+            <p className="mt-1.5 text-xs text-[#29292B]/70">
+              Definidos em <code>assets/styles/paletas_e_estilos.json</code> e validados por schema.
+            </p>
+            <ul className="mt-3 grid grid-cols-1 gap-1.5 font-mono text-xs sm:grid-cols-2">
+              {STYLES_CATALOG.map((styleId) => (
+                <li
+                  key={styleId}
+                  className={`border border-[#29292B] px-2.5 py-1.5 ${
+                    styleId === 'comic_story_2d'
+                      ? 'bg-[#E5D64B] font-bold text-[#29292B]'
+                      : 'bg-[#F4F0E8] text-[#29292B]/85'
+                  }`}
+                >
+                  {styleId}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
         <section className="mt-10 border-2 border-[#29292B] bg-[#29292B] p-6 text-[#F4F0E8]">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-[#E5D64B]">
-              <Terminal className="h-4 w-4" /> Subir para o GitHub (repositório privado)
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mr-1 inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-widest text-[#E5D64B]">
+                <Terminal className="h-4 w-4" /> Comandos
+              </span>
+              {(Object.keys(SNIPPETS) as SnippetKey[]).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setActiveSnippet(key);
+                    setCopied(false);
+                  }}
+                  className={`border px-2.5 py-1 font-mono text-[11px] uppercase transition ${
+                    activeSnippet === key
+                      ? 'border-[#E5D64B] bg-[#E5D64B] font-bold text-[#29292B]'
+                      : 'border-[#F4F0E8]/30 text-[#F4F0E8]/80 hover:border-[#E5D64B]'
+                  }`}
+                >
+                  {SNIPPETS[key].label}
+                </button>
+              ))}
             </div>
             <button
               type="button"
@@ -137,7 +432,7 @@ export default function App() {
             </button>
           </div>
           <pre className="mt-4 overflow-x-auto font-mono text-xs leading-relaxed text-[#F4F0E8]/90">
-            {PUSH_COMMANDS}
+            {SNIPPETS[activeSnippet].code}
           </pre>
         </section>
       </div>

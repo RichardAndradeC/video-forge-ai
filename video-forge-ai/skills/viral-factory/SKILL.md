@@ -8,13 +8,13 @@ compatibility: Python 3.11+, edge-tts, Pillow, NumPy, Playwright, ffmpeg
 # Skill: `viral-factory` (Módulo B)
 
 ## Objetivo
-Produzir vídeos originais de alta retenção com **custo zero por padrão**, usando fontes licenciadas (NASA, Wikimedia Commons, Smithsonian, Internet Archive, Pexels), cenas em código e narração `edge-tts`.
+Produzir vídeos originais de alta retenção com **custo zero por padrão**, usando busca automática sem chave (NASA e Wikimedia Commons via `fetch_media.py`), B-roll opcional com chave gratuita (Pexels/Pixabay via `fetch_broll.py`), cenas em código e narração `edge-tts`. Fontes como Smithsonian e Internet Archive constam apenas como consulta manual em `assets/guides/fontes_licenciadas.md`.
 
 ## Formatos Disponíveis
 1. **Mapa Documental (estilo Canal de Suez):** MapLibre GL JS + papel fBM + recortes tesoura + `14 fps` *stop-motion* + `cubic-bezier(0.82, 0, 0.3, 1)`.
 2. **Explicador estilo Vox com voz:** gráficos em código, marca-texto e fotos reais dessaturadas/sépia.
 3. **Colagem em camadas / Curiosidade histórica:** camadas de papel, fitas crepe e profundidade visual.
-4. **Cortes de podcast / entrevista:** enquadramento vertical dinâmico (`crop` sem barras pretas), remoção de respiros excessivos e legendas literais.
+4. **Cortes de podcast / entrevista:** crop vertical estático parametrizado por foco horizontal (`--focus-x`, sem barras pretas), remoção de respiros excessivos e legendas literais.
 5. **Documentário de arquivo e decupagem do bruto ao master:** triagem factual, créditos obrigatórios e narrativa concisa.
 
 ## Passo a Passo

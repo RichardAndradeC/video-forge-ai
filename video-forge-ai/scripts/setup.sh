@@ -37,7 +37,7 @@ for cand in python3.12 python3.11 python3 python; do
         break
         ;;
       *)
-        echo "[AVISO] $cand ($VER) fora da faixa recomendada 3.11-3.12."
+        echo "[AVISO] $cand ($VER) fora da faixa suportada 3.11-3.13."
         ;;
     esac
   fi

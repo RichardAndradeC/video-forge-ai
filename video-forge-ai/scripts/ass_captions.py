@@ -124,6 +124,25 @@ def group_words_into_lines(
     return chunks
 
 
+def split_chunk_two_lines(chunk: list[dict[str, Any]], max_chars_per_line: int = 22) -> list[list[dict[str, Any]]]:
+    """Divide um bloco em até 2 linhas equilibradas (via \\N) quando ultrapassa max_chars_per_line."""
+    if len(chunk) < 2:
+        return [chunk]
+    joined = " ".join(str(w["text"]) for w in chunk)
+    if len(joined) <= max_chars_per_line:
+        return [chunk]
+    best_split = 1
+    best_diff = float("inf")
+    for k in range(1, len(chunk)):
+        left_len = len(" ".join(str(w["text"]) for w in chunk[:k]))
+        right_len = len(" ".join(str(w["text"]) for w in chunk[k:]))
+        diff = abs(left_len - right_len)
+        if diff < best_diff:
+            best_diff = diff
+            best_split = k
+    return [chunk[:best_split], chunk[best_split:]]
+
+
 def build_ass_karaoke(
     words: list[dict[str, Any]],
     *,
@@ -135,6 +154,7 @@ def build_ass_karaoke(
     highlight_hex: str = "#E5D64B",
     outline_hex: str = "#16181C",
     max_words_per_line: int = 4,
+    max_chars_per_line: int | None = None,
     max_duration_sec: float = 2.6,
     gap_break_sec: float = 0.45,
     margin_v: int = 380,
@@ -142,6 +162,7 @@ def build_ass_karaoke(
     primary = hex_to_ass_bgr(primary_hex)
     secondary = hex_to_ass_bgr(highlight_hex)
     outline = hex_to_ass_bgr(outline_hex)
+    chars_limit = max_chars_per_line if max_chars_per_line is not None else (22 if height > width else 38)
     header = "\n".join(
         [
             "[Script Info]",
@@ -149,6 +170,7 @@ def build_ass_karaoke(
             f"PlayResX: {width}",
             f"PlayResY: {height}",
             "ScaledBorderAndShadow: yes",
+            "WrapStyle: 2",
             "",
             "[V4+ Styles]",
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
@@ -175,20 +197,26 @@ def build_ass_karaoke(
         else:
             end = max(start + 0.05, raw_end)
 
-        karaoke_parts: list[str] = []
+        wrapped_lines = split_chunk_two_lines(chunk, max_chars_per_line=chars_limit)
+        rendered_lines: list[str] = []
         prev_end = start
-        for w_idx, w in enumerate(chunk):
-            w_start = float(w["start"])
-            w_end = float(w["end"])
-            if w_idx > 0:
-                gap_cs = int(round(max(0.0, w_start - prev_end) * 100))
-                if gap_cs >= 5:
-                    karaoke_parts.append(f"{{\\k{gap_cs}}}")
-            dur_cs = max(5, int(round((w_end - w_start) * 100)))
-            safe_txt = str(w["text"]).replace("{", "").replace("}", "")
-            karaoke_parts.append(f"{{\\kf{dur_cs}}}{safe_txt}")
-            prev_end = w_end
-        line_text = " ".join(karaoke_parts)
+        global_idx = 0
+        for line_words in wrapped_lines:
+            karaoke_parts: list[str] = []
+            for w in line_words:
+                w_start = float(w["start"])
+                w_end = float(w["end"])
+                if global_idx > 0:
+                    gap_cs = int(round(max(0.0, w_start - prev_end) * 100))
+                    if gap_cs >= 5:
+                        karaoke_parts.append(f"{{\\k{gap_cs}}}")
+                dur_cs = max(5, int(round((w_end - w_start) * 100)))
+                safe_txt = str(w["text"]).replace("{", "").replace("}", "")
+                karaoke_parts.append(f"{{\\kf{dur_cs}}}{safe_txt}")
+                prev_end = w_end
+                global_idx += 1
+            rendered_lines.append(" ".join(karaoke_parts))
+        line_text = r"\N".join(rendered_lines)
         events.append(f"Dialogue: 0,{format_ass_time(start)},{format_ass_time(end)},Default,,0,0,0,,{line_text}")
     return header + "\n" + "\n".join(events) + "\n"
 
