@@ -681,9 +681,17 @@ class TestFFmpegIntegration(unittest.TestCase):
                 "width": 360,
                 "height": 640,
                 "fps": 24,
-                "characters": [],
+                "characters": [
+                    {
+                        "id": "sailor",
+                        "name": "Marinheiro",
+                        "role": "protagonista",
+                        "visual_anchor": "young Brazilian sailor, blue jacket, yellow cap, bold ink outline",
+                    }
+                ],
                 "art_direction": {
-                    "style": "flat_comic_2d",
+                    "global_style_prompt": "flat 2D comic book illustration, clean bold ink lines, cel shading, vibrant colors",
+                    "negative_prompt": "photorealistic, 3d render, blurry, watermark, text, distorted hands",
                     "palette": {
                         "bg_hex": "#0B4F7A",
                         "bg_secondary_hex": "#072D4A",
@@ -698,14 +706,16 @@ class TestFFmpegIntegration(unittest.TestCase):
                         "id": "s1",
                         "duration_sec": 1.0,
                         "narration": "Um teste rapido",
-                        "visual_prompt": "Cartoon ocean ship bright comic ink lines",
+                        "characters_in_scene": ["sailor"],
+                        "prompt_en": "Cartoon ocean ship bright comic ink lines",
                         "camera_motion": "zoom_in",
                     },
                     {
                         "id": "s2",
                         "duration_sec": 1.0,
                         "narration": "Sem cortar video",
-                        "visual_prompt": "Cartoon sailor smiling bright comic ink lines",
+                        "characters_in_scene": ["sailor"],
+                        "prompt_en": "Cartoon sailor smiling bright comic ink lines",
                         "camera_motion": "zoom_out",
                     },
                 ],
@@ -1069,6 +1079,118 @@ class TestDocsAndAdaptersV25(unittest.TestCase):
             with mock.patch.dict(sys.modules, {"requests": fake_err}):
                 with self.assertRaises(RuntimeError):
                     publish_adapters.publish_instagram(item, dry_run=False, poll_interval_sec=0.0, max_poll_attempts=2)
+
+
+class TestSchemaAndVoiceV26(unittest.TestCase):
+    def test_schema_fallback_catches_nested_errors(self) -> None:
+        schema = common.load_json(common.SCHEMAS_DIR / "comic_storyboard.schema.json")
+        broken = {
+            "schema_version": "1.0.0",
+            "project_id": "p",
+            "style_id": "comic_story_2d",
+            "title": "T",
+            "characters": [],
+            "art_direction": {"palette": {"bg_hex": "#000000", "ink_hex": "#111111", "primary_text_hex": "#FFFFFF", "accent_hex": "#FF0000"}},
+            "cover": {"line_top": "A", "line_accent": "B"},
+            "scenes": [
+                {"id": "s1", "duration_sec": 1.0, "narration": "x", "camera_motion": "zoom_in"},
+                {"id": "s2", "duration_sec": 1.0, "narration": "y", "camera_motion": "invalid_motion"},
+            ],
+        }
+        errs = common._validate_schema_fallback(broken, schema)
+        joined = "\n".join(errs)
+        self.assertIn("global_style_prompt", joined)
+        self.assertIn("negative_prompt", joined)
+        self.assertIn("mínimo exigido é 1", joined)
+        self.assertIn("prompt_en", joined)
+        self.assertIn("invalid_motion", joined)
+
+    def test_generate_voice_ssl_helpers_and_classification(self) -> None:
+        import ssl
+
+        import generate_voice
+
+        self.assertEqual(generate_voice.classify_tts_error(ImportError("No module named edge_tts")), "missing_dependency")
+        self.assertEqual(
+            generate_voice.classify_tts_error(ssl.SSLCertVerificationError("CERTIFICATE_VERIFY_FAILED")),
+            "ssl",
+        )
+        self.assertEqual(generate_voice.classify_tts_error(ConnectionError("network unreachable")), "network")
+
+        safe_ctx = generate_voice.build_ssl_context(insecure_ssl=False)
+        self.assertEqual(safe_ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(safe_ctx.check_hostname)
+
+        insecure_ctx = generate_voice.build_ssl_context(insecure_ssl=True)
+        self.assertEqual(insecure_ctx.verify_mode, ssl.CERT_NONE)
+        self.assertFalse(insecure_ctx.check_hostname)
+
+        est = generate_voice.estimate_word_timestamps("Olá mundo novo", 3.0)
+        self.assertEqual(len(est), 3)
+        self.assertAlmostEqual(float(est[-1]["end"]), 3.0, places=3)
+
+    def test_generate_voice_auto_fallback_and_audio_in(self) -> None:
+        import ssl
+        from unittest import mock
+
+        import generate_voice
+
+        ffmpeg = common.find_ffmpeg()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            script = tmp / "roteiro.md"
+            script.write_text("## Narração\nUm teste curto sem internet.\n", encoding="utf-8")
+            out_dir = tmp / "out"
+
+            def fake_espeak(text: str, out_wav: Path, **kwargs: object) -> str:
+                if ffmpeg:
+                    common.run_cmd(
+                        [ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1.2", str(out_wav)],
+                        check=True,
+                    )
+                else:
+                    out_wav.write_bytes(b"RIFF")
+                return "espeak-ng"
+
+            with mock.patch.object(
+                generate_voice,
+                "synthesize_edge_tts",
+                side_effect=ssl.SSLCertVerificationError("CERTIFICATE_VERIFY_FAILED"),
+            ):
+                with mock.patch.object(generate_voice, "synthesize_piper", side_effect=RuntimeError("piper ausente")):
+                    with mock.patch.object(generate_voice, "synthesize_espeak", side_effect=fake_espeak):
+                        with mock.patch.object(generate_voice, "try_transcribe_words_whisper", return_value=None):
+                            with mock.patch(
+                                "sys.argv",
+                                ["generate_voice.py", "--script", str(script), "--out", str(out_dir), "--engine", "auto"],
+                            ):
+                                if ffmpeg:
+                                    rc = generate_voice.main()
+                                    self.assertEqual(rc, 0)
+                                    data = common.load_json(out_dir / "palavras.json")
+                                    self.assertEqual(data["engine"], "espeak-ng")
+                                    self.assertTrue(data["fallback"])
+                                    self.assertIn("ssl:", data["fallback_reason"])
+                                    self.assertEqual(data["timing_source"], "estimated_linear")
+                                    self.assertEqual(len(data["words"]), 5)
+
+            if ffmpeg:
+                ext = tmp / "ext.wav"
+                common.run_cmd(
+                    [ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=1.5", str(ext)],
+                    check=True,
+                )
+                out_ext = tmp / "out_ext"
+                with mock.patch.object(generate_voice, "try_transcribe_words_whisper", return_value=None):
+                    with mock.patch(
+                        "sys.argv",
+                        ["generate_voice.py", "--script", str(script), "--out", str(out_ext), "--audio-in", str(ext)],
+                    ):
+                        self.assertEqual(generate_voice.main(), 0)
+                ext_data = common.load_json(out_ext / "palavras.json")
+                self.assertEqual(ext_data["engine"], "external_audio")
+                self.assertEqual(ext_data["timing_source"], "estimated_linear")
+                self.assertTrue((out_ext / "voz.wav").exists())
 
 
 if __name__ == "__main__":

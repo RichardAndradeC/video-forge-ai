@@ -1,14 +1,31 @@
 #!/usr/bin/env python3
-"""Gera narração (edge-tts) + WAV 48 kHz + timestamps por palavra (palavras.json)."""
+"""Gera narração + WAV 48 kHz + timestamps por palavra (`palavras.json`).
+
+Motores suportados (`--engine`):
+- `edge` (padrão): `edge-tts` online com `WordBoundary` real.
+- `piper`: TTS neural local/offline (requer binário `piper` + modelo `.onnx`).
+- `espeak`: contingência offline via `espeak-ng`/`espeak` (voz robótica, útil em sandbox).
+- `auto`: tenta `edge` e, se falhar por SSL/rede/ausência, cai para `piper` ou `espeak`.
+
+Também aceita `--audio-in` para importar uma narração externa (.wav/.mp3/.m4a)
+e gerar `voz.wav` + `palavras.json` (via `faster-whisper` se instalado ou estimativa linear).
+"""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import inspect
+import os
 import re
+import shutil
+import ssl
+import subprocess
+import sys
 from pathlib import Path
+from typing import Any
 
-from common import configure_utf8, find_ffmpeg, run_cmd, save_json
+from common import configure_utf8, find_ffmpeg, load_project_env, probe_media, run_cmd, save_json
 
 
 def extract_narration_text(raw: str) -> str:
@@ -23,6 +40,107 @@ def extract_narration_text(raw: str) -> str:
     return " ".join(lines).strip()
 
 
+def resolve_ca_bundle() -> str | None:
+    """Localiza bundle CA confiável via ambiente ou `certifi` (sem desabilitar TLS)."""
+    for env_key in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+        val = os.environ.get(env_key)
+        if val and Path(val).is_file():
+            return val
+    try:
+        import certifi  # type: ignore
+
+        where = certifi.where()
+        if where and Path(where).is_file():
+            return where
+    except Exception:
+        pass
+    return None
+
+
+def build_ssl_context(*, insecure_ssl: bool = False) -> ssl.SSLContext:
+    """Cria contexto SSL seguro (padrão) ou não-verificado (somente com flag explícita)."""
+    if insecure_ssl:
+        print(
+            "[AVISO] --insecure-ssl ativado: verificação de certificado TLS DESABILITADA "
+            "para esta execução. Use apenas em depuração/sandbox.",
+            file=sys.stderr,
+        )
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+    ca_bundle = resolve_ca_bundle()
+    if ca_bundle:
+        return ssl.create_default_context(cafile=ca_bundle)
+    return ssl.create_default_context()
+
+
+def classify_tts_error(exc: Exception) -> str:
+    """Classifica erro do edge-tts em ssl, network, missing_dependency ou other."""
+    if isinstance(exc, ImportError):
+        return "missing_dependency"
+    msg = f"{type(exc).__name__}: {exc}".lower()
+    if "certificate" in msg or "ssl" in msg or "cert_verify_failed" in msg:
+        return "ssl"
+    if any(tok in msg for tok in ("timeout", "dns", "nodename", "name or service", "connection", "network", "unreachable", "refused", "proxy", "403", "502", "503")):
+        return "network"
+    return "other"
+
+
+def estimate_word_timestamps(text: str, total_duration_sec: float) -> list[dict[str, float | str]]:
+    """Distribui timestamps proporcionais ao tamanho das palavras quando não há WordBoundary."""
+    tokens = text.split()
+    if not tokens:
+        return []
+    dur = max(0.2, float(total_duration_sec))
+    weights = [max(2, len(re.sub(r"[^\w]", "", tok)) or len(tok)) for tok in tokens]
+    weight_sum = sum(weights) or len(tokens)
+    cursor = 0.0
+    words: list[dict[str, float | str]] = []
+    for tok, w in zip(tokens, weights):
+        w_dur = max(0.05, dur * (w / weight_sum))
+        words.append(
+            {
+                "text": tok,
+                "start": round(cursor, 4),
+                "end": round(min(dur, cursor + w_dur), 4),
+                "duration": round(w_dur, 4),
+            }
+        )
+        cursor += w_dur
+    if words:
+        words[-1]["end"] = round(dur, 4)
+        words[-1]["duration"] = round(max(0.05, dur - float(words[-1]["start"])), 4)
+    return words
+
+
+def try_transcribe_words_whisper(wav_path: Path) -> list[dict[str, float | str]] | None:
+    """Tenta alinhar palavras com `faster-whisper` local quando disponível."""
+    try:
+        from faster_whisper import WhisperModel  # type: ignore
+    except ImportError:
+        return None
+    model = WhisperModel(os.environ.get("WHISPER_MODEL", "base"), device="cpu", compute_type="int8")
+    segments, _ = model.transcribe(str(wav_path), language="pt", word_timestamps=True)
+    words: list[dict[str, float | str]] = []
+    for seg in segments:
+        for w in getattr(seg, "words", None) or []:
+            tok = str(getattr(w, "word", "")).strip()
+            if not tok:
+                continue
+            start = float(getattr(w, "start", 0.0))
+            end = max(start + 0.05, float(getattr(w, "end", start + 0.05)))
+            words.append(
+                {
+                    "text": tok,
+                    "start": round(start, 4),
+                    "end": round(end, 4),
+                    "duration": round(end - start, 4),
+                }
+            )
+    return words or None
+
+
 async def synthesize_edge_tts(
     text: str,
     mp3_path: Path,
@@ -30,10 +148,61 @@ async def synthesize_edge_tts(
     voice: str,
     rate: str,
     pitch: str,
+    insecure_ssl: bool = False,
 ) -> list[dict[str, float | str]]:
     import edge_tts  # type: ignore
 
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate, pitch=pitch, boundary="WordBoundary")
+    ca_bundle = resolve_ca_bundle()
+    if ca_bundle and not insecure_ssl:
+        os.environ.setdefault("SSL_CERT_FILE", ca_bundle)
+
+    init_kwargs: dict[str, Any] = {
+        "text": text,
+        "voice": voice,
+        "rate": rate,
+        "pitch": pitch,
+        "boundary": "WordBoundary",
+    }
+    connector = None
+    ssl_ctx = build_ssl_context(insecure_ssl=insecure_ssl)
+    sig_params = inspect.signature(edge_tts.Communicate.__init__).parameters
+    if insecure_ssl and "connector" in sig_params:
+        try:
+            import aiohttp  # type: ignore
+
+            connector = aiohttp.TCPConnector(ssl=ssl_ctx)
+            init_kwargs["connector"] = connector
+        except ImportError:
+            pass
+    elif insecure_ssl:
+        # Patch escopado apenas para esta execução opt-in quando edge-tts não aceita connector
+        import aiohttp  # type: ignore
+
+        orig_session = aiohttp.ClientSession
+
+        def _insecure_session(*args: Any, **kwargs: Any) -> Any:
+            kwargs.setdefault("connector", aiohttp.TCPConnector(ssl=ssl_ctx))
+            return orig_session(*args, **kwargs)
+
+        aiohttp.ClientSession = _insecure_session  # type: ignore[assignment]
+        try:
+            return await _run_edge_stream(edge_tts, init_kwargs, mp3_path)
+        finally:
+            aiohttp.ClientSession = orig_session  # type: ignore[assignment]
+
+    try:
+        return await _run_edge_stream(edge_tts, init_kwargs, mp3_path)
+    finally:
+        if connector is not None:
+            await connector.close()
+
+
+async def _run_edge_stream(
+    edge_tts: Any,
+    init_kwargs: dict[str, Any],
+    mp3_path: Path,
+) -> list[dict[str, float | str]]:
+    communicate = edge_tts.Communicate(**init_kwargs)
     words: list[dict[str, float | str]] = []
     mp3_path.parent.mkdir(parents=True, exist_ok=True)
     with mp3_path.open("wb") as audio_file:
@@ -54,16 +223,57 @@ async def synthesize_edge_tts(
     return words
 
 
-def convert_to_wav48k(mp3_path: Path, wav_path: Path) -> None:
+def synthesize_piper(text: str, wav_raw_path: Path, *, model_path: str | None = None) -> None:
+    """Síntese neural local offline via Piper TTS (exige binário `piper` e modelo `.onnx`)."""
+    piper_bin = shutil.which("piper")
+    if not piper_bin:
+        raise RuntimeError("Binário 'piper' não encontrado no PATH.")
+    model = model_path or os.environ.get("PIPER_MODEL_PATH")
+    if not model or not Path(model).is_file():
+        raise RuntimeError("Modelo Piper (.onnx) não informado ou inexistente (--piper-model ou PIPER_MODEL_PATH).")
+    wav_raw_path.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [piper_bin, "--model", str(model), "--output_file", str(wav_raw_path)],
+        input=text,
+        text=True,
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if proc.returncode != 0 or not wav_raw_path.exists():
+        raise RuntimeError(f"Piper falhou (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()}")
+
+
+def synthesize_espeak(text: str, wav_raw_path: Path, *, voice: str = "pt-br", speed_wpm: int = 165) -> str:
+    """Síntese local de contingência via `espeak-ng` ou `espeak` (sem internet/SSL)."""
+    espeak_bin = shutil.which("espeak-ng") or shutil.which("espeak")
+    if not espeak_bin:
+        raise RuntimeError("Nenhum binário offline ('espeak-ng' ou 'espeak') encontrado no PATH.")
+    wav_raw_path.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [espeak_bin, "-v", voice, "-s", str(speed_wpm), "-w", str(wav_raw_path), "--stdin"],
+        input=text,
+        text=True,
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if proc.returncode != 0 or not wav_raw_path.exists():
+        raise RuntimeError(f"{Path(espeak_bin).name} falhou (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()}")
+    return Path(espeak_bin).name
+
+
+def convert_to_wav48k(input_audio: Path, wav_path: Path) -> None:
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
         raise RuntimeError("FFmpeg não encontrado. Instale FFmpeg ou imageio-ffmpeg.")
+    wav_path.parent.mkdir(parents=True, exist_ok=True)
     run_cmd(
         [
             ffmpeg,
             "-y",
             "-i",
-            str(mp3_path),
+            str(input_audio),
             "-ar",
             "48000",
             "-ac",
@@ -76,14 +286,52 @@ def convert_to_wav48k(mp3_path: Path, wav_path: Path) -> None:
     )
 
 
+def _format_edge_failure_hint(exc: Exception) -> str:
+    kind = classify_tts_error(exc)
+    if kind == "ssl":
+        return (
+            f"Erro SSL/TLS no edge-tts ({exc}). "
+            "Configure SSL_CERT_FILE/REQUESTS_CA_BUNDLE com o certificado do proxy/CA, "
+            "use --engine auto|piper|espeak, importe áudio externo via --audio-in, "
+            "ou (apenas em depuração/sandbox) passe --insecure-ssl."
+        )
+    if kind == "network":
+        return (
+            f"Erro de rede/bloqueio ao acessar edge-tts ({exc}). "
+            "Use --engine auto|piper|espeak ou importe áudio externo via --audio-in."
+        )
+    if kind == "missing_dependency":
+        return (
+            f"Pacote edge-tts não instalado ({exc}). "
+            "Instale com 'pip install edge-tts', use --engine piper|espeak ou passe --audio-in."
+        )
+    return f"Falha no edge-tts: {exc}"
+
+
 def main() -> int:
     configure_utf8()
-    parser = argparse.ArgumentParser(description="Gera voz edge-tts + palavras.json (Áudio primeiro).")
+    load_project_env()
+    parser = argparse.ArgumentParser(description="Gera voz + palavras.json (Áudio primeiro).")
     parser.add_argument("--script", required=True, help="Arquivo .md ou .txt com o roteiro.")
     parser.add_argument("--out", default="work/audio", help="Diretório de saída.")
     parser.add_argument("--voice", default="pt-BR-AntonioNeural", help="Voz edge-tts (ex.: pt-BR-AntonioNeural, pt-BR-FranciscaNeural).")
-    parser.add_argument("--rate", default="+6%", help="Velocidade da fala (ex.: +6%%).")
-    parser.add_argument("--pitch", default="-2Hz", help="Tom da voz (ex.: -2Hz).")
+    parser.add_argument("--rate", default="+6%", help="Velocidade da fala edge-tts (ex.: +6%%).")
+    parser.add_argument("--pitch", default="-2Hz", help="Tom da voz edge-tts (ex.: -2Hz).")
+    parser.add_argument(
+        "--engine",
+        choices=["auto", "edge", "piper", "espeak"],
+        default="edge",
+        help="Motor de síntese: edge (padrão), piper (local neural), espeak (contingência offline) ou auto (edge com fallback).",
+    )
+    parser.add_argument("--piper-model", default=None, help="Caminho para modelo .onnx do Piper (ou PIPER_MODEL_PATH).")
+    parser.add_argument("--espeak-voice", default="pt-br", help="Voz para espeak-ng/espeak (padrão: pt-br).")
+    parser.add_argument("--espeak-speed", type=int, default=165, help="Velocidade em palavras/min para espeak-ng/espeak.")
+    parser.add_argument("--audio-in", default=None, help="Importa áudio externo (.wav/.mp3/.m4a) em vez de sintetizar.")
+    parser.add_argument(
+        "--insecure-ssl",
+        action="store_true",
+        help="OPT-IN de depuração: desabilita verificação TLS no edge-tts (não use em produção).",
+    )
     args = parser.parse_args()
 
     script_path = Path(args.script).resolve()
@@ -94,16 +342,122 @@ def main() -> int:
 
     token_count = len(text.split())
     out_dir = Path(args.out).resolve()
-    mp3_path = out_dir / "voz.mp3"
+    out_dir.mkdir(parents=True, exist_ok=True)
     wav_path = out_dir / "voz.wav"
 
-    words = asyncio.run(
-        synthesize_edge_tts(text, mp3_path, voice=args.voice, rate=args.rate, pitch=args.pitch)
-    )
-    convert_to_wav48k(mp3_path, wav_path)
+    used_engine = args.engine
+    is_fallback = False
+    fallback_reason: str | None = None
+    timing_source = "word_boundary"
+    words: list[dict[str, float | str]] = []
 
-    payload = {
-        "voice": args.voice,
+    if args.audio_in:
+        external_audio = Path(args.audio_in).resolve()
+        if not external_audio.is_file():
+            raise FileNotFoundError(f"Áudio externo não encontrado: {external_audio}")
+        convert_to_wav48k(external_audio, wav_path)
+        used_engine = "external_audio"
+        whisper_words = try_transcribe_words_whisper(wav_path)
+        if whisper_words:
+            words = whisper_words
+            timing_source = "faster_whisper"
+        else:
+            dur = float(probe_media(wav_path)["duration_sec"] or 1.0)
+            words = estimate_word_timestamps(text, dur)
+            timing_source = "estimated_linear"
+    elif args.engine in {"edge", "auto"}:
+        mp3_path = out_dir / "voz.mp3"
+        try:
+            words = asyncio.run(
+                synthesize_edge_tts(
+                    text,
+                    mp3_path,
+                    voice=args.voice,
+                    rate=args.rate,
+                    pitch=args.pitch,
+                    insecure_ssl=args.insecure_ssl,
+                )
+            )
+            convert_to_wav48k(mp3_path, wav_path)
+            used_engine = "edge"
+            timing_source = "word_boundary"
+        except Exception as exc:
+            hint = _format_edge_failure_hint(exc)
+            if args.engine == "edge":
+                print(f"[ERRO] {hint}", file=sys.stderr)
+                return 1
+            print(f"[AVISO] {hint}", file=sys.stderr)
+            print("[AVISO] Tentando fallback offline local...", file=sys.stderr)
+            is_fallback = True
+            fallback_reason = f"{classify_tts_error(exc)}: {exc}"
+            raw_fallback = out_dir / "voz_fallback_raw.wav"
+            try:
+                synthesize_piper(text, raw_fallback, model_path=args.piper_model)
+                used_engine = "piper"
+            except Exception as piper_exc:
+                try:
+                    used_engine = synthesize_espeak(
+                        text,
+                        raw_fallback,
+                        voice=args.espeak_voice,
+                        speed_wpm=args.espeak_speed,
+                    )
+                except Exception as espeak_exc:
+                    print(
+                        f"[ERRO] Nenhum motor de voz disponível. edge: {exc} | piper: {piper_exc} | espeak: {espeak_exc}",
+                        file=sys.stderr,
+                    )
+                    return 1
+            convert_to_wav48k(raw_fallback, wav_path)
+            raw_fallback.unlink(missing_ok=True)
+            whisper_words = try_transcribe_words_whisper(wav_path)
+            if whisper_words:
+                words = whisper_words
+                timing_source = "faster_whisper"
+            else:
+                dur = float(probe_media(wav_path)["duration_sec"] or 1.0)
+                words = estimate_word_timestamps(text, dur)
+                timing_source = "estimated_linear"
+    elif args.engine == "piper":
+        raw_piper = out_dir / "voz_piper_raw.wav"
+        synthesize_piper(text, raw_piper, model_path=args.piper_model)
+        convert_to_wav48k(raw_piper, wav_path)
+        raw_piper.unlink(missing_ok=True)
+        used_engine = "piper"
+        whisper_words = try_transcribe_words_whisper(wav_path)
+        if whisper_words:
+            words = whisper_words
+            timing_source = "faster_whisper"
+        else:
+            dur = float(probe_media(wav_path)["duration_sec"] or 1.0)
+            words = estimate_word_timestamps(text, dur)
+            timing_source = "estimated_linear"
+    else:
+        raw_espeak = out_dir / "voz_espeak_raw.wav"
+        used_engine = synthesize_espeak(
+            text,
+            raw_espeak,
+            voice=args.espeak_voice,
+            speed_wpm=args.espeak_speed,
+        )
+        convert_to_wav48k(raw_espeak, wav_path)
+        raw_espeak.unlink(missing_ok=True)
+        is_fallback = True
+        whisper_words = try_transcribe_words_whisper(wav_path)
+        if whisper_words:
+            words = whisper_words
+            timing_source = "faster_whisper"
+        else:
+            dur = float(probe_media(wav_path)["duration_sec"] or 1.0)
+            words = estimate_word_timestamps(text, dur)
+            timing_source = "estimated_linear"
+
+    payload: dict[str, Any] = {
+        "engine": used_engine,
+        "fallback": is_fallback,
+        "fallback_reason": fallback_reason,
+        "timing_source": timing_source,
+        "voice": args.voice if used_engine == "edge" else (args.espeak_voice if "espeak" in used_engine else used_engine),
         "rate": args.rate,
         "pitch": args.pitch,
         "word_tokens": token_count,
@@ -112,7 +466,10 @@ def main() -> int:
         "words": words,
     }
     save_json(out_dir / "palavras.json", payload)
-    print(f"[OK] Narração gerada: {wav_path} ({token_count} tokens, {len(words)} eventos WordBoundary).")
+    print(
+        f"[OK] Narração gerada ({used_engine}, timing={timing_source}): {wav_path} "
+        f"({token_count} tokens, {len(words)} eventos)."
+    )
     return 0
 
 

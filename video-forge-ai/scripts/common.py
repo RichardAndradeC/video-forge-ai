@@ -215,6 +215,66 @@ def save_json(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _validate_schema_fallback(value: Any, schema: dict[str, Any], path: str = "$") -> list[str]:
+    """Validação estrutural recursiva mínima usada quando `jsonschema` não está instalado."""
+    errors: list[str] = []
+    expected_type = schema.get("type")
+    if isinstance(expected_type, str):
+        type_ok = (
+            (expected_type == "object" and isinstance(value, dict))
+            or (expected_type == "array" and isinstance(value, list))
+            or (expected_type == "string" and isinstance(value, str))
+            or (expected_type == "boolean" and isinstance(value, bool))
+            or (expected_type == "integer" and isinstance(value, int) and not isinstance(value, bool))
+            or (expected_type == "number" and isinstance(value, (int, float)) and not isinstance(value, bool))
+            or (expected_type == "null" and value is None)
+        )
+        if not type_ok:
+            return [f"{path}: esperado tipo '{expected_type}'."]
+    elif isinstance(expected_type, list):
+        if not any(not _validate_schema_fallback(value, {"type": t}, path) for t in expected_type):
+            return [f"{path}: tipo não corresponde a {expected_type}."]
+
+    if "const" in schema and value != schema["const"]:
+        errors.append(f"{path}: esperado valor constante {schema['const']!r}.")
+    if "enum" in schema and value not in schema["enum"]:
+        errors.append(f"{path}: valor {value!r} fora de enum {schema['enum']!r}.")
+
+    if isinstance(value, dict):
+        for field in schema.get("required", []):
+            if field not in value:
+                errors.append(f"{path}: campo obrigatório ausente: {field}")
+        props = schema.get("properties", {})
+        if isinstance(props, dict):
+            for key, sub_schema in props.items():
+                if key in value and isinstance(sub_schema, dict):
+                    errors.extend(_validate_schema_fallback(value[key], sub_schema, f"{path}.{key}"))
+
+    if isinstance(value, list):
+        min_items = schema.get("minItems")
+        if isinstance(min_items, int) and len(value) < min_items:
+            errors.append(f"{path}: lista possui {len(value)} item(ns), mínimo exigido é {min_items}.")
+        item_schema = schema.get("items")
+        if isinstance(item_schema, dict):
+            for idx, item in enumerate(value):
+                errors.extend(_validate_schema_fallback(item, item_schema, f"{path}[{idx}]"))
+
+    if isinstance(value, str):
+        max_len = schema.get("maxLength")
+        if isinstance(max_len, int) and len(value) > max_len:
+            errors.append(f"{path}: texto excede maxLength={max_len}.")
+
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        minimum = schema.get("minimum")
+        maximum = schema.get("maximum")
+        if isinstance(minimum, (int, float)) and value < minimum:
+            errors.append(f"{path}: valor {value} menor que minimum={minimum}.")
+        if isinstance(maximum, (int, float)) and value > maximum:
+            errors.append(f"{path}: valor {value} maior que maximum={maximum}.")
+
+    return errors
+
+
 def validate_against_schema(data: Any, schema_filename: str) -> list[str]:
     """Valida dicionário contra um schema em `schemas/`. Retorna lista de erros."""
     schema_path = SCHEMAS_DIR / schema_filename
@@ -222,14 +282,7 @@ def validate_against_schema(data: Any, schema_filename: str) -> list[str]:
     try:
         import jsonschema  # type: ignore
     except ImportError:
-        # Fallback estrutural mínimo se jsonschema não estiver instalado
-        errors: list[str] = []
-        if not isinstance(data, dict):
-            return ["Documento raiz deve ser um objeto JSON."]
-        for field in schema.get("required", []):
-            if field not in data:
-                errors.append(f"Campo obrigatório ausente: {field}")
-        return errors
+        return _validate_schema_fallback(data, schema)
 
     validator = jsonschema.Draft202012Validator(schema)
     return [f"{list(e.path)}: {e.message}" for e in sorted(validator.iter_errors(data), key=str)]

@@ -22,7 +22,7 @@ const STATS = [
   { value: '24', label: 'Scripts Python' },
   { value: '13', label: 'Skills (SKILL.md)' },
   { value: '7', label: 'Estilos · 10 Schemas' },
-  { value: '50', label: 'Testes (6 FFmpeg reais)' },
+  { value: '53', label: 'Testes (6 FFmpeg reais)' },
 ];
 
 const MODULES = [
@@ -64,13 +64,23 @@ const MODULES = [
   },
 ];
 
-type ChangeVersion = 'all' | 'v2.5' | 'v2.4' | 'v2.3' | 'v2.2' | 'v2.1';
+type ChangeVersion = 'all' | 'v2.6' | 'v2.5' | 'v2.4' | 'v2.3' | 'v2.2' | 'v2.1';
 
 const RECENT_CHANGES: Array<{
   version: Exclude<ChangeVersion, 'all'>;
   scope: string;
   summary: string;
 }> = [
+  {
+    version: 'v2.6',
+    scope: 'generate_voice.py',
+    summary: 'CA/SSL via SSL_CERT_FILE/certifi, --insecure-ssl opt-in, fallback local (--engine auto|edge|piper|espeak) e importação --audio-in.',
+  },
+  {
+    version: 'v2.6',
+    scope: 'common.py · test_pipeline.py',
+    summary: 'Storyboard do smoke test comic alinhado ao schema e fallback recursivo (required/minItems/enum/tipos) sem jsonschema.',
+  },
   {
     version: 'v2.5',
     scope: 'publish_adapters.py',
@@ -191,7 +201,7 @@ const SNIPPETS = {
     code: `cd video-forge-ai
 python3 -m unittest discover -s tests -v
 # Inclui 6 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass e áudio curto -14 LUFS)
-# Resultado atual: 50 testes (48 aprovados, 2 pulados sem Pillow/NumPy neste container)`,
+# Resultado atual: 53 testes (51 aprovados, 2 pulados sem Pillow/NumPy neste container)`,
   },
   comic: {
     label: 'Comic 2D + Podcast',
@@ -246,7 +256,7 @@ export default function App() {
         <header className="border-b-2 border-[#29292B] pb-8">
           <div className="flex flex-wrap items-center gap-3 text-xs font-mono uppercase tracking-[0.16em] text-[#29292B]/70">
             <span className="inline-flex items-center gap-1.5 border border-[#29292B] bg-[#E5D64B] px-2.5 py-1 font-bold text-[#29292B]">
-              <Sparkles className="h-3.5 w-3.5" /> v2.5.0 · MIT
+              <Sparkles className="h-3.5 w-3.5" /> v2.6.0 · MIT
             </span>
             <span className="inline-flex items-center gap-1.5">
               <FolderGit2 className="h-3.5 w-3.5" /> /video-forge-ai
@@ -318,7 +328,7 @@ export default function App() {
               Correções e melhorias recentes
             </h2>
             <div className="flex flex-wrap gap-1.5 font-mono text-xs">
-              {(['all', 'v2.5', 'v2.4', 'v2.3', 'v2.2', 'v2.1'] as const).map((ver) => (
+              {(['all', 'v2.6', 'v2.5', 'v2.4', 'v2.3', 'v2.2', 'v2.1'] as const).map((ver) => (
                 <button
                   key={ver}
                   type="button"
