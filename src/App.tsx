@@ -22,7 +22,7 @@ const STATS = [
   { value: '24', label: 'Scripts Python' },
   { value: '13', label: 'Skills (SKILL.md)' },
   { value: '7', label: 'Estilos · 10 Schemas' },
-  { value: '53', label: 'Testes (6 FFmpeg reais)' },
+  { value: '55', label: 'Testes (6 FFmpeg reais)' },
 ];
 
 const MODULES = [
@@ -74,7 +74,12 @@ const RECENT_CHANGES: Array<{
   {
     version: 'v2.6',
     scope: 'generate_voice.py',
-    summary: 'CA/SSL via SSL_CERT_FILE/certifi, --insecure-ssl opt-in, fallback local (--engine auto|edge|piper|espeak) e importação --audio-in.',
+    summary: 'CA/SSL via SSL_CERT_FILE/certifi, --insecure-ssl opt-in, --engine auto|edge|piper|espeak, --audio-in e remoção de voz.mp3 vazio em falhas.',
+  },
+  {
+    version: 'v2.6',
+    scope: 'build_audio.py',
+    summary: 'Corrigido mismatch de 1 sample entre build_music_bed() e apply_ducking() (8,261s / 9,357s / 16,618s) com round, target_samples e pad/truncate.',
   },
   {
     version: 'v2.6',
@@ -201,7 +206,7 @@ const SNIPPETS = {
     code: `cd video-forge-ai
 python3 -m unittest discover -s tests -v
 # Inclui 6 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass e áudio curto -14 LUFS)
-# Resultado atual: 53 testes (51 aprovados, 2 pulados sem Pillow/NumPy neste container)`,
+# Resultado atual: 55 testes (52 aprovados, 3 pulados sem Pillow/NumPy neste container)`,
   },
   comic: {
     label: 'Comic 2D + Podcast',

@@ -205,21 +205,31 @@ async def _run_edge_stream(
     communicate = edge_tts.Communicate(**init_kwargs)
     words: list[dict[str, float | str]] = []
     mp3_path.parent.mkdir(parents=True, exist_ok=True)
-    with mp3_path.open("wb") as audio_file:
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                audio_file.write(chunk["data"])
-            elif chunk["type"] == "WordBoundary":
-                start_sec = chunk["offset"] / 10_000_000.0
-                dur_sec = chunk["duration"] / 10_000_000.0
-                words.append(
-                    {
-                        "text": chunk["text"],
-                        "start": round(start_sec, 4),
-                        "end": round(start_sec + dur_sec, 4),
-                        "duration": round(dur_sec, 4),
-                    }
-                )
+    wrote_audio = False
+    try:
+        with mp3_path.open("wb") as audio_file:
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    data = chunk["data"]
+                    if data:
+                        audio_file.write(data)
+                        wrote_audio = True
+                elif chunk["type"] == "WordBoundary":
+                    start_sec = chunk["offset"] / 10_000_000.0
+                    dur_sec = chunk["duration"] / 10_000_000.0
+                    words.append(
+                        {
+                            "text": chunk["text"],
+                            "start": round(start_sec, 4),
+                            "end": round(start_sec + dur_sec, 4),
+                            "duration": round(dur_sec, 4),
+                        }
+                    )
+    except Exception:
+        mp3_path.unlink(missing_ok=True)
+        raise
+    if not wrote_audio or not mp3_path.exists() or mp3_path.stat().st_size == 0:
+        mp3_path.unlink(missing_ok=True)
     return words
 
 

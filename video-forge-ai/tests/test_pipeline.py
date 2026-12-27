@@ -1192,6 +1192,54 @@ class TestSchemaAndVoiceV26(unittest.TestCase):
                 self.assertEqual(ext_data["timing_source"], "estimated_linear")
                 self.assertTrue((out_ext / "voz.wav").exists())
 
+    def test_edge_stream_cleans_empty_mp3_on_failure(self) -> None:
+        import asyncio
+        import types
+
+        import generate_voice
+
+        class FailingCommunicate:
+            def __init__(self, **kwargs: object) -> None:
+                pass
+
+            async def stream(self):
+                raise RuntimeError("boom before first byte")
+                yield  # pragma: no cover
+
+        fake_edge = types.SimpleNamespace(Communicate=FailingCommunicate)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mp3 = Path(tmpdir) / "voz.mp3"
+            with self.assertRaises(RuntimeError):
+                asyncio.run(generate_voice._run_edge_stream(fake_edge, {}, mp3))
+            self.assertFalse(mp3.exists())
+
+    @unittest.skipUnless(HAS_IMAGING, "Pillow/NumPy não instalados neste ambiente")
+    def test_build_audio_exact_sample_alignment(self) -> None:
+        import wave
+
+        import build_audio
+
+        for dur in (8.261, 9.357, 16.618):
+            expected = int(round(dur * build_audio.SAMPLE_RATE))
+            bed = build_audio.build_music_bed(dur)
+            self.assertEqual(len(bed), expected)
+            voice = np.zeros(expected, dtype=np.float32)
+            ducked = build_audio.apply_ducking(bed[:-1], voice)
+            self.assertEqual(len(ducked), expected)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            voice_wav = tmp / "voz.wav"
+            with wave.open(str(voice_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(build_audio.SAMPLE_RATE)
+                wf.writeframes(np.zeros(build_audio.SAMPLE_RATE, dtype=np.int16).tobytes())
+            for dur in (8.261, 9.357, 16.618):
+                out_dir = tmp / f"out_{dur}"
+                res = build_audio.mix_project_audio(voice_wav, out_dir, duration_sec=dur)
+                self.assertAlmostEqual(res["duration_sec"], dur, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()

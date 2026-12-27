@@ -99,9 +99,15 @@ def synthesize_sfx(kind: str, seed: int = 42) -> np.ndarray:
     return _normalize_peak(click)
 
 
-def build_music_bed(duration_sec: float, *, bpm: float = 92.0, tension_window: tuple[float, float] | None = None) -> np.ndarray:
+def build_music_bed(
+    duration_sec: float,
+    *,
+    target_samples: int | None = None,
+    bpm: float = 92.0,
+    tension_window: tuple[float, float] | None = None,
+) -> np.ndarray:
     """Gera cama harmônica discreta (pads suaves 40–480 Hz + pulso leve)."""
-    n = int(duration_sec * SAMPLE_RATE)
+    n = target_samples if target_samples is not None else int(round(duration_sec * SAMPLE_RATE))
     t = np.arange(n, dtype=np.float32) / SAMPLE_RATE
     bed = np.zeros(n, dtype=np.float32)
 
@@ -172,6 +178,11 @@ def _write_wav_stereo(path: Path, mono: np.ndarray) -> None:
 
 def apply_ducking(bed: np.ndarray, voice: np.ndarray, depth_db: float = -7.0) -> np.ndarray:
     """Abaixa automaticamente a cama sonora sempre que houver energia de voz."""
+    target_len = len(voice)
+    if len(bed) < target_len:
+        bed = np.pad(bed, (0, target_len - len(bed)))
+    elif len(bed) > target_len:
+        bed = bed[:target_len]
     win = int(0.05 * SAMPLE_RATE)
     env = np.convolve(np.abs(voice), np.ones(win, dtype=np.float32) / win, mode="same")
     active = np.clip(env / 0.06, 0.0, 1.0)
@@ -201,9 +212,14 @@ def mix_project_audio(
     total_dur = max(float(duration_sec or 0.0), len(voice) / SAMPLE_RATE + 0.8)
     total_len = int(round(total_dur * SAMPLE_RATE))
     voice_buf = np.zeros(total_len, dtype=np.float32)
-    voice_buf[: len(voice)] = voice[:total_len]
+    n_voice = min(len(voice), total_len)
+    voice_buf[:n_voice] = voice[:n_voice]
 
-    bed = build_music_bed(total_dur, bpm=bpm)
+    bed = build_music_bed(total_dur, target_samples=total_len, bpm=bpm)
+    if len(bed) < total_len:
+        bed = np.pad(bed, (0, total_len - len(bed)))
+    elif len(bed) > total_len:
+        bed = bed[:total_len]
     bed_rms = float(np.sqrt(np.mean(bed**2))) if bed.size else 1.0
     bed_gain = (10.0 ** (bed_dbfs / 20.0)) / max(bed_rms, 1e-6)
     bed_ducked = apply_ducking(bed * bed_gain, voice_buf, depth_db=-6.5)
