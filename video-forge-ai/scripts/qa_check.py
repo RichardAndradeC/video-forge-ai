@@ -38,6 +38,38 @@ def measure_loudness_ebur128(video_path: Path) -> dict[str, float | None]:
     }
 
 
+def measure_loudness_pyloudnorm(media_path: Path) -> float | None:
+    """Mede ITU-R BS.1770 via pyloudnorm (opcional em requirements-optional.txt)."""
+    try:
+        import numpy as np  # type: ignore
+        import pyloudnorm as pyln  # type: ignore
+        import tempfile
+        import wave
+    except ImportError:
+        return None
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="vf_pyln_") as tmpdir:
+            wav_path = Path(tmpdir) / "audio.wav"
+            run_cmd(
+                [ffmpeg, "-y", "-i", str(media_path), "-vn", "-acodec", "pcm_s16le", "-ar", "48000", "-ac", "2", str(wav_path)],
+                check=True,
+            )
+            with wave.open(str(wav_path), "rb") as wf:
+                sr = wf.getframerate()
+                ch = wf.getnchannels()
+                raw = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float64) / 32768.0
+            if ch > 1:
+                raw = raw.reshape(-1, ch)
+            meter = pyln.Meter(sr)
+            lufs = float(meter.integrated_loudness(raw))
+            return round(lufs, 2) if np.isfinite(lufs) else None
+    except Exception:
+        return None
+
+
 def evaluate_media_qa(
     meta: dict[str, Any],
     loudness: dict[str, float | None],
@@ -54,6 +86,9 @@ def evaluate_media_qa(
     add_check("video_codec_h264", meta.get("video_codec") == "h264", f"codec={meta.get('video_codec')}")
     add_check("pix_fmt_yuv420p", meta.get("pix_fmt") == "yuv420p", f"pix_fmt={meta.get('pix_fmt')}")
     add_check("color_space_bt709", meta.get("color_space") == "bt709", f"color_space={meta.get('color_space')}")
+    color_range = meta.get("color_range")
+    if color_range and color_range != "unknown":
+        add_check("color_range_tv", color_range == "tv", f"color_range={color_range}")
     if expected_format:
         add_check("aspect_ratio", meta.get("aspect_ratio") == expected_format, f"esperado={expected_format}, obtido={meta.get('aspect_ratio')}")
     add_check("has_audio", bool(meta.get("has_audio")), f"has_audio={meta.get('has_audio')}")
@@ -73,6 +108,43 @@ def evaluate_media_qa(
     return {"passed": passed, "checks": checks, "media": meta, "loudness": loudness}
 
 
+def run_media_qa(
+    video_path: Path,
+    *,
+    expected_format: str | None = None,
+    target_lufs: float = -14.0,
+    lufs_tolerance: float = 2.5,
+    report_out: Path | None = None,
+) -> dict[str, Any]:
+    """Executa Portão 5 (probe + ebur128 + pyloudnorm opcional) e imprime resumo curto."""
+    meta = probe_media(video_path)
+    loudness = measure_loudness_ebur128(video_path) if meta.get("has_audio") else {"integrated_lufs": None, "true_peak_db": None}
+    if meta.get("has_audio"):
+        pyln_lufs = measure_loudness_pyloudnorm(video_path)
+        if pyln_lufs is not None:
+            loudness["pyloudnorm_lufs"] = pyln_lufs
+    report = evaluate_media_qa(
+        meta,
+        loudness,
+        expected_format=expected_format,
+        target_lufs=target_lufs,
+        lufs_tolerance=lufs_tolerance,
+    )
+    if report_out:
+        save_json(report_out, report)
+    status = "APROVADO" if report["passed"] else "REPROVADO"
+    lufs_val = loudness.get("integrated_lufs")
+    lufs_txt = f"{lufs_val:.1f} LUFS" if lufs_val is not None else "n/d"
+    print(
+        f"[QA] {status} | {video_path.name} | "
+        f"{meta.get('color_space')}/{meta.get('color_range') or 'n/d'} {meta.get('pix_fmt')} | I={lufs_txt}"
+    )
+    if not report["passed"]:
+        failed = [f"{c['check']} ({c['detail']})" for c in report["checks"] if not c["passed"]]
+        print(f"[QA] Falhas: {', '.join(failed)}")
+    return report
+
+
 def main() -> int:
     configure_utf8()
     parser = argparse.ArgumentParser(description="Auditoria técnica automática de vídeo exportado (Portão 5).")
@@ -87,6 +159,10 @@ def main() -> int:
     video_path = Path(args.video).resolve()
     meta = probe_media(video_path)
     loudness = measure_loudness_ebur128(video_path) if meta.get("has_audio") else {"integrated_lufs": None, "true_peak_db": None}
+    if meta.get("has_audio"):
+        pyln_lufs = measure_loudness_pyloudnorm(video_path)
+        if pyln_lufs is not None:
+            loudness["pyloudnorm_lufs"] = pyln_lufs
     report = evaluate_media_qa(meta, loudness, expected_format=args.format, target_lufs=args.target_lufs)
 
     if args.sfx_map and Path(args.sfx_map).exists():

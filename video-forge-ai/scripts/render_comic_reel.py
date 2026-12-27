@@ -19,7 +19,57 @@ from typing import Any
 
 from ass_captions import format_ass_time, hex_to_ass_bgr
 from build_comic_cover import build_comic_cover_ass, escape_ass_text
-from common import configure_utf8, find_ffmpeg, load_json, run_cmd, validate_against_schema
+from common import (
+    build_ass_filter,
+    build_two_pass_loudnorm_filter,
+    configure_utf8,
+    find_ffmpeg,
+    load_json,
+    probe_media,
+    run_cmd,
+    validate_against_schema,
+)
+from qa_check import run_media_qa
+
+
+def sync_scene_durations_from_words(
+    scenes: list[dict[str, Any]],
+    words: list[dict[str, Any]],
+    *,
+    tail_pad_sec: float = 0.45,
+) -> list[dict[str, Any]]:
+    """Ajusta `duration_sec` de cada cena a partir dos timestamps reais de `palavras.json`.
+
+    Distribui as palavras proporcionalmente à contagem de tokens da narração de cada cena
+    (respeitando "áudio primeiro") para que nenhuma cena corte uma fala no meio.
+    """
+    if not scenes or not words:
+        return scenes
+    counts = [max(1, len(str(sc.get("narration", "")).split())) for sc in scenes]
+    total_tokens = sum(counts)
+    total_words = len(words)
+
+    synced: list[dict[str, Any]] = []
+    w_cursor = 0
+    prev_end = 0.0
+    for idx, (sc, cnt) in enumerate(zip(scenes, counts)):
+        sc_copy = dict(sc)
+        if idx == len(scenes) - 1:
+            chunk = words[w_cursor:]
+        else:
+            take = max(1, int(round(total_words * cnt / total_tokens)))
+            remaining_scenes = len(scenes) - idx - 1
+            take = min(take, max(0, total_words - w_cursor - remaining_scenes))
+            chunk = words[w_cursor : w_cursor + take]
+        w_cursor += len(chunk)
+        if chunk:
+            last_end = float(chunk[-1].get("end", chunk[-1].get("start", prev_end)))
+            pad = tail_pad_sec if idx == len(scenes) - 1 else 0.18
+            dur = max(0.6, (last_end + pad) - prev_end)
+            sc_copy["duration_sec"] = round(dur, 3)
+            prev_end += dur
+        synced.append(sc_copy)
+    return synced
 
 
 def build_zoompan_expr(motion: str, frames: int) -> tuple[str, str, str]:
@@ -86,8 +136,8 @@ def build_scene_overlay_ass(
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: CaptionBadge,DejaVu Sans,46,{ink},{ink},{primary},&H00000000,-1,0,0,0,100,100,2,0,3,16,0,2,80,80,440,1",
-        f"Style: Onomatopoeia,DejaVu Sans,94,{accent},{accent},{ink},&H90000000,-1,-1,0,0,105,105,1,0,1,11,7,8,60,60,260,1",
+        f"Style: CaptionBadge,Anton,46,{ink},{ink},{primary},&H00000000,0,0,0,0,100,100,2,0,3,16,0,2,80,80,440,1",
+        f"Style: Onomatopoeia,Bangers,104,{accent},{accent},{ink},&H90000000,-1,0,0,0,105,105,2,0,1,11,7,8,60,60,260,1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -155,8 +205,7 @@ def render_scene_clip(
             cover_cfg=cover_cfg,
         )
         ass_path.write_text(ass_txt, encoding="utf-8")
-        esc = ass_path.resolve().as_posix().replace(":", r"\:")
-        ass_filter = f",ass='{esc}'"
+        ass_filter = "," + build_ass_filter(ass_path)
 
     flash_filter = ",fade=t=in:st=0:d=0.14:color=white" if scene.get("flash_in") else ""
     speed_filter = ""
@@ -176,6 +225,8 @@ def render_scene_clip(
         "21",
         "-pix_fmt",
         "yuv420p",
+        "-color_range",
+        "tv",
         "-color_primaries",
         "bt709",
         "-color_trc",
@@ -250,8 +301,11 @@ def render_storyboard(
     out_mp4: Path,
     *,
     audio_path: Path | None = None,
+    words_path: Path | None = None,
     cover_out: Path | None = None,
     dry_run: bool = False,
+    skip_qa: bool = False,
+    qa_report_out: Path | None = None,
 ) -> dict[str, Any]:
     sb = load_json(storyboard_path)
     errors = validate_against_schema(sb, "comic_storyboard.schema.json")
@@ -261,7 +315,16 @@ def render_storyboard(
     width = int(sb.get("width", 1080))
     height = int(sb.get("height", 1920))
     fps = int(sb.get("fps", 30))
-    scenes = sb["scenes"]
+    scenes = list(sb["scenes"])
+    warnings: list[str] = []
+
+    if words_path and words_path.exists():
+        wdata = load_json(words_path)
+        words = wdata.get("words", wdata if isinstance(wdata, list) else [])
+        if words:
+            scenes = sync_scene_durations_from_words(scenes, words)
+            warnings.append("Durações das cenas sincronizadas via palavras.json (áudio primeiro).")
+
     total_dur = round(sum(float(s["duration_sec"]) for s in scenes), 3)
     base_dir = storyboard_path.parent
     palette = sb["art_direction"]["palette"]
@@ -324,8 +387,19 @@ def render_storyboard(
         list_file.write_text("\n".join(list_lines) + "\n", encoding="utf-8")
 
         if audio_path and audio_path.exists():
+            audio_meta = probe_media(audio_path)
+            audio_dur = float(audio_meta.get("duration_sec") or 0.0)
+            if audio_dur > 0 and abs(audio_dur - total_dur) > 0.15:
+                msg = (
+                    f"[AVISO] Duração do áudio ({audio_dur:.2f}s) difere do storyboard ({total_dur:.2f}s). "
+                    "Use --words palavras.json para sincronia exata; aplicando apad + -t sem cortar o vídeo."
+                )
+                print(msg)
+                warnings.append(msg)
+            ln_filter = build_two_pass_loudnorm_filter(audio_path, target_lufs=-14.0, true_peak=-1.0, lra=9.0)
             audio_inputs = ["-i", str(audio_path)]
-            audio_filter = ["-af", "loudnorm=I=-14.0:TP=-1.0:LRA=9", "-shortest"]
+            # Mede loudnorm ANTES do padding; depois completa com silêncio (apad) e trava em total_dur (sem -shortest!)
+            audio_filter = ["-af", f"{ln_filter},apad", "-t", f"{total_dur:.3f}"]
         else:
             audio_inputs = ["-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={total_dur:.3f}"]
             audio_filter = ["-t", f"{total_dur:.3f}"]
@@ -358,17 +432,31 @@ def render_storyboard(
             ],
             check=True,
         )
+        if not out_mp4.exists() or out_mp4.stat().st_size == 0:
+            raise RuntimeError(f"FFmpeg não gerou o vídeo esperado: {out_mp4}")
 
         if cover_out:
             cover_out.parent.mkdir(parents=True, exist_ok=True)
+            if cover_out.exists():
+                cover_out.unlink()
             run_cmd(
-                [ffmpeg, "-y", "-ss", "0.35", "-i", str(out_mp4), "-frames:v", "1", str(cover_out)],
+                [ffmpeg, "-y", "-ss", "0.35", "-i", str(out_mp4), "-frames:v", "1", "-update", "1", str(cover_out)],
                 check=True,
             )
+            if not cover_out.exists() or cover_out.stat().st_size == 0:
+                raise RuntimeError(f"FFmpeg não gerou a capa esperada: {cover_out}")
 
     plan["has_libass"] = has_libass
     plan["used_modes"] = used_modes
+    plan["warnings"] = warnings
     plan["output"] = str(out_mp4)
+    if not skip_qa:
+        plan["qa"] = run_media_qa(
+            out_mp4,
+            expected_format="9:16" if height > width else "16:9" if width > height else "1:1",
+            target_lufs=-14.0,
+            report_out=qa_report_out,
+        )
     return plan
 
 
@@ -378,16 +466,22 @@ def main() -> int:
     parser.add_argument("storyboard", help="Caminho para comic_storyboard.json.")
     parser.add_argument("--out", default="out/comic_reel.mp4")
     parser.add_argument("--audio", default=None, help="Áudio mixado opcional (.wav/.mp3).")
+    parser.add_argument("--words", default=None, help="palavras.json opcional para derivar durações das cenas (áudio primeiro).")
     parser.add_argument("--cover-out", default=None, help="Exporta PNG da capa extraída do frame inicial.")
     parser.add_argument("--dry-run", action="store_true", help="Mostra o plano de cenas sem renderizar.")
+    parser.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
+    parser.add_argument("--qa-report", default=None, help="Salva relatório JSON do QA neste caminho.")
     args = parser.parse_args()
 
     result = render_storyboard(
         Path(args.storyboard).resolve(),
         Path(args.out).resolve(),
         audio_path=Path(args.audio).resolve() if args.audio else None,
+        words_path=Path(args.words).resolve() if args.words else None,
         cover_out=Path(args.cover_out).resolve() if args.cover_out else None,
         dry_run=args.dry_run,
+        skip_qa=args.skip_qa,
+        qa_report_out=Path(args.qa_report).resolve() if args.qa_report else None,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0

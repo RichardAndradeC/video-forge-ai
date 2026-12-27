@@ -16,7 +16,7 @@ Pipeline modular e multiplataforma para produção de **vídeos curtos virais (9
    - **Módulo C — Gerador de Minidramas Realistas:** bíblia de continuidade, diálogos naturais, direção corporal/câmera, encadeamento por **último frame limpo** (`extract_last_frame.py`) e mixagem cinematográfica com SFX + ducking.
    - **Módulo D — Pipeline Dual-Format (`9:16` e `16:9`):** normalização e concatenação sem dessincronia, capítulos/timestamps e cortes verticais com reenquadramento dinâmico (`assemble_video.py`).
    - **Módulo E — Redes Sociais e Loop de Aprendizado:** fila local e calendário desde o dia 1 (`America/Bahia`), importador CSV de métricas e adaptadores oficiais opt-in para YouTube Data/Analytics API, TikTok Content Posting API e Instagram Graph API.
-   - **Módulo F — Setup, Governança e Testes:** setup idempotente multiplataforma, portões de aprovação em `REGRAS.md`, checklist de QA e suíte `pytest`.
+   - **Módulo F — Setup, Governança e Testes:** setup idempotente multiplataforma, portões de aprovação em `REGRAS.md`, checklist de QA e suíte `unittest` (compatível com `pytest`).
 
 ---
 
@@ -218,6 +218,8 @@ python scripts/render_comic_reel.py templates/comic_story_exemplo.json \
 
 ## Testes
 ```bash
+python3 -m unittest discover -s tests -v
+# ou, se tiver pytest instalado:
 pytest -v
 ```
 

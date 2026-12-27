@@ -31,11 +31,16 @@ def _slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")[:48] or "media"
 
 
+RESTRICTED_LICENSE_RE = re.compile(
+    r"(?<![a-z])(nc|nd|non[\s_-]?commercial|no[\s_-]?derivatives|non[\s_-]?free|fair\s+use)(?![a-z])"
+)
+
+
 def is_license_allowed(license_name: str) -> bool:
     low = (license_name or "").strip().lower()
     if not low:
         return False
-    if "nc" in low or "nd" in low or "non-free" in low or "fair use" in low:
+    if RESTRICTED_LICENSE_RE.search(low):
         return False
     return any(tok in low for tok in ALLOWED_LICENSE_TOKENS)
 

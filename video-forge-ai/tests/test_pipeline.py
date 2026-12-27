@@ -406,5 +406,408 @@ class TestComicStory2D(unittest.TestCase):
         self.assertGreater(plan["total_duration_sec"], 10.0)
 
 
+class TestBugFixesV22(unittest.TestCase):
+    def test_format_ass_time_carry_overflow(self) -> None:
+        self.assertEqual(ass_captions.format_ass_time(59.996), "0:01:00.00")
+        self.assertEqual(ass_captions.format_ass_time(3599.999), "1:00:00.00")
+        self.assertEqual(ass_captions.format_ass_time(0.0), "0:00:00.00")
+        self.assertEqual(ass_captions.format_ass_time(-2.5), "0:00:00.00")
+        self.assertEqual(ass_captions.format_ass_time(65.344), "0:01:05.34")
+
+    def test_two_pass_loudnorm_parser_and_filter(self) -> None:
+        sample_stderr = (
+            "[Parsed_loudnorm_0 @ 0x1]\n"
+            "{\n"
+            '  "input_i" : "-21.40",\n'
+            '  "input_tp" : "-6.20",\n'
+            '  "input_lra" : "4.10",\n'
+            '  "input_thresh" : "-31.50",\n'
+            '  "target_offset" : "0.15"\n'
+            "}\n"
+        )
+        stats = common.parse_loudnorm_json(sample_stderr)
+        self.assertIsNotNone(stats)
+        flt = common.build_two_pass_loudnorm_filter(Path("dummy.wav"), fallback_stats=stats)
+        self.assertIn("measured_I=-21.40", flt)
+        self.assertIn("linear=true", flt)
+        self.assertIn("offset=0.15", flt)
+
+        silent_stderr = '{\n  "input_i" : "-inf",\n  "input_tp" : "-inf"\n}'
+        self.assertIsNone(common.parse_loudnorm_json(silent_stderr))
+
+    def test_bundled_ofl_fonts_and_fontsdir_filter(self) -> None:
+        fonts_dir = REPO_ROOT / "assets" / "fonts"
+        for name in ("Bangers-Regular.ttf", "Anton-Regular.ttf", "Inter[opsz,wght].ttf", "Oswald[wght].ttf"):
+            self.assertTrue((fonts_dir / name).exists(), f"Fonte ausente: {name}")
+        flt = common.build_ass_filter(Path("/tmp/test.ass"))
+        self.assertIn("fontsdir=", flt)
+        self.assertIn("assets/fonts", flt)
+
+    def test_static_cover_no_fade_and_bangers_font(self) -> None:
+        ass = build_comic_cover.build_comic_cover_ass("Teste", "Capa!", is_static_cover=True)
+        self.assertIn("Bangers", ass)
+        self.assertIn("Anton", ass)
+        self.assertNotIn(r"\fad(", ass)
+
+    def test_sync_scene_durations_from_words(self) -> None:
+        scenes = [
+            {"id": "s1", "duration_sec": 1.0, "narration": "um dois tres"},
+            {"id": "s2", "duration_sec": 1.0, "narration": "quatro cinco seis"},
+        ]
+        words = [
+            {"text": "um", "start": 0.0, "end": 0.4},
+            {"text": "dois", "start": 0.4, "end": 0.8},
+            {"text": "tres", "start": 0.8, "end": 1.3},
+            {"text": "quatro", "start": 1.5, "end": 2.0},
+            {"text": "cinco", "start": 2.0, "end": 2.5},
+            {"text": "seis", "start": 2.5, "end": 3.1},
+        ]
+        synced = render_comic_reel.sync_scene_durations_from_words(scenes, words, tail_pad_sec=0.4)
+        total = round(sum(s["duration_sec"] for s in synced), 3)
+        self.assertGreaterEqual(total, 3.45)
+        self.assertAlmostEqual(synced[0]["duration_sec"], 1.48, places=2)
+
+
+import extract_last_frame  # noqa: E402
+import render_map_short  # noqa: E402
+
+
+class TestBugFixesV23(unittest.TestCase):
+    def test_extract_last_frame_rejects_relative_fade_out(self) -> None:
+        # Simula fade-out de baseline 125 caindo para 20.8 (acima de min_luma=12 absoluto!)
+        candidates = [
+            (Path("f1.png"), {"file": "f1.png", "sharpness": 120.0, "mean_luma": 125.0, "std_luma": 40.0}),
+            (Path("f2.png"), {"file": "f2.png", "sharpness": 120.0, "mean_luma": 124.0, "std_luma": 39.0}),
+            (Path("f3.png"), {"file": "f3.png", "sharpness": 115.0, "mean_luma": 122.0, "std_luma": 38.0}),
+            (Path("f4.png"), {"file": "f4.png", "sharpness": 90.0, "mean_luma": 65.0, "std_luma": 25.0}),
+            (Path("f5.png"), {"file": "f5.png", "sharpness": 75.0, "mean_luma": 20.8, "std_luma": 15.0}),
+        ]
+        selected, report = extract_last_frame.select_best_from_metrics(candidates, min_luma=12.0, min_luma_ratio=0.65)
+        self.assertEqual(selected.name, "f3.png")
+        self.assertTrue(report["fallback_used"])
+        self.assertTrue(report["candidates"][-1]["is_relative_fade"])
+        self.assertFalse(report["candidates"][-1]["is_valid"])
+
+    def test_render_map_short_marker_injection_and_asset_sync(self) -> None:
+        html = "<html><head><title>x</title></head><body><!-- VF_CONFIG --><script>console.log(1)</script></body></html>"
+        out = render_map_short.inject_config_html(html, {"note": "</script>safe"})
+        self.assertIn("window.__CONFIG__", out)
+        self.assertIn(r"<\/script>safe", out)
+        self.assertNotIn("<!-- VF_CONFIG -->", out)
+
+        html_no_marker = "<html><head><title>x</title></head><body><script>1</script></body></html>"
+        out2 = render_map_short.inject_config_html(html_no_marker, {"ok": True})
+        self.assertIn("<script>window.__CONFIG__", out2)
+        self.assertLess(out2.index("window.__CONFIG__"), out2.index("</head>"))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            src = tmp / "src_assets"
+            dst = tmp / "stage_assets"
+            src.mkdir()
+            dst.mkdir()
+            (src / "new.png").write_bytes(b"new")
+            (dst / "stale.png").write_bytes(b"old")
+            render_map_short.sync_stage_assets(src, dst)
+            self.assertTrue((dst / "new.png").exists())
+            self.assertFalse((dst / "stale.png").exists())
+
+    def test_fetch_media_licence_british_spelling_allowed(self) -> None:
+        self.assertTrue(fetch_media.is_license_allowed("CC BY 4.0 Open Government Licence"))
+        self.assertTrue(fetch_media.is_license_allowed("Public Domain Licence"))
+        self.assertTrue(fetch_media.is_license_allowed("CC BY 3.0 (standard licence)"))
+        self.assertFalse(fetch_media.is_license_allowed("CC BY-NC 4.0"))
+        self.assertFalse(fetch_media.is_license_allowed("CC-BY-ND 3.0"))
+        self.assertFalse(fetch_media.is_license_allowed("Non-Commercial"))
+        self.assertFalse(fetch_media.is_license_allowed("CC BY-NC-SA"))
+        self.assertFalse(fetch_media.is_license_allowed("Fair Use"))
+
+    def test_ass_captions_overlap_sanitization_punctuation_and_pause_gap(self) -> None:
+        raw_words = [
+            {"text": "Olha", "start": 0.0, "end": 0.5},
+            {"text": "isso!", "start": 0.35, "end": 0.8},  # overlap proposital
+            {"text": "Espera", "start": 0.9, "end": 1.2},
+            {"text": "agora.", "start": 1.55, "end": 2.0},  # pausa interna de 0.35s (< 0.45 quebra)
+            {"text": "Final", "start": 2.05, "end": 2.4},
+        ]
+        cleaned = ass_captions.sanitize_words(raw_words)
+        for i in range(1, len(cleaned)):
+            self.assertGreaterEqual(cleaned[i]["start"], cleaned[i - 1]["end"])
+
+        ass_txt = ass_captions.build_ass_karaoke(raw_words)
+        dialogue_lines = [ln for ln in ass_txt.splitlines() if ln.startswith("Dialogue:")]
+        # Quebrou após "isso!" e após "agora."
+        self.assertEqual(len(dialogue_lines), 3)
+        # Inseriu tag \k de pausa interna entre "Espera" e "agora."
+        self.assertIn(r"{\k35}", dialogue_lines[1])
+        # Verifica que nenhuma linha se sobrepõe à seguinte
+        parsed_ranges: list[tuple[str, str]] = []
+        for ln in dialogue_lines:
+            parts = ln.split(",")
+            parsed_ranges.append((parts[1], parts[2]))
+        self.assertLessEqual(parsed_ranges[0][1], parsed_ranges[1][0])
+        self.assertLessEqual(parsed_ranges[1][1], parsed_ranges[2][0])
+
+    def test_social_queue_ics_escaping_and_naive_timezone(self) -> None:
+        esc = social_queue.escape_ics_text("Título, parte 1; final\\teste\nlinha 2")
+        self.assertEqual(esc, r"Título\, parte 1\; final\\teste\nlinha 2")
+
+        # Naive datetime deve usar o timezone da fila (America/Bahia = UTC-3)
+        try:
+            dt_bahia = social_queue.parse_scheduled_datetime("2026-12-28T18:00:00", tz_name="America/Bahia")
+            self.assertEqual(dt_bahia.utcoffset().total_seconds(), -3 * 3600)
+        except ValueError as exc:
+            # Em sistemas sem tzdata instalado, erro explícito é comportamento correto
+            self.assertIn("tzdata", str(exc))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            qpath = Path(tmpdir) / "q.json"
+            social_queue.add_item(
+                qpath,
+                title="Roteiro, gancho; final!",
+                media_path="out/a;b,c.mp4",
+                platform="youtube",
+                scheduled_for="2026-12-28T18:00:00-03:00",
+            )
+            ics_path = Path(tmpdir) / "cal.ics"
+            social_queue.export_ics(common.load_json(qpath), ics_path)
+            ics = ics_path.read_text(encoding="utf-8")
+            self.assertIn(r"SUMMARY:[YOUTUBE] Roteiro\, gancho\; final!", ics)
+            self.assertIn("DTSTART:20261228T210000Z", ics)
+
+    def test_podcast_cutter_transcript_scoring(self) -> None:
+        strong = podcast_cutter.score_transcript_window(
+            "Por que ninguém te conta o segredo desse erro de 10 milhões? "
+            "Na crise real o resultado foi absurdo e a lição mudou tudo.",
+            duration_sec=10.0,
+        )
+        weak = podcast_cutter.score_transcript_window(
+            "Então tipo assim né é meio complicado falar disso agora",
+            duration_sec=10.0,
+        )
+        self.assertEqual(strong["score_source"], "transcript_heuristic")
+        self.assertGreater(strong["viral_score"], weak["viral_score"])
+
+        no_tx = podcast_cutter.build_candidate_clips(duration=60.0, words=None)
+        self.assertEqual(no_tx[0]["score_source"], "default_no_transcript")
+        self.assertNotEqual(no_tx[0]["viral_score"], 70.0)
+
+
+@unittest.skipUnless(common.find_ffmpeg() and common.find_ffprobe(), "FFmpeg/ffprobe não encontrados")
+class TestFFmpegIntegration(unittest.TestCase):
+    def _make_tone_wav(self, ffmpeg: str, path: Path, duration: float, volume: float = 0.08) -> None:
+        common.run_cmd(
+            [
+                ffmpeg,
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"sine=frequency=440:duration={duration:.3f}",
+                "-af",
+                f"volume={volume}",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                str(path),
+            ],
+            check=True,
+        )
+
+    def _make_color_clip(self, ffmpeg: str, path: Path, w: int, h: int, video_dur: float, audio_dur: float) -> None:
+        common.run_cmd(
+            [
+                ffmpeg,
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c=0x114466:s={w}x{h}:r=30:d={video_dur:.3f}",
+                "-f",
+                "lavfi",
+                "-i",
+                f"sine=frequency=330:duration={audio_dur:.3f}",
+                "-af",
+                "volume=0.06",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                str(path),
+            ],
+            check=True,
+        )
+
+    def test_build_comic_cover_bg_single_frame(self) -> None:
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            bg = tmp / "bg.png"
+            out_png = tmp / "cover.png"
+            common.run_cmd(
+                [ffmpeg, "-y", "-f", "lavfi", "-i", "color=c=0x0B4F7A:s=540x960:d=1", "-frames:v", "1", "-update", "1", str(bg)],
+                check=True,
+            )
+            build_comic_cover.render_cover_png(
+                out_png,
+                line_top="TESTE",
+                line_accent="CAPA!",
+                background=bg,
+                width=540,
+                height=960,
+                margin_top_px=120,
+            )
+            self.assertTrue(out_png.exists())
+            self.assertGreater(out_png.stat().st_size, 1000)
+
+    def test_render_comic_reel_shorter_audio_and_qa_pass(self) -> None:
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            sb = {
+                "schema_version": "1.0.0",
+                "project_id": "smoke_comic",
+                "style_id": "comic_story_2d",
+                "title": "Smoke Test",
+                "width": 360,
+                "height": 640,
+                "fps": 24,
+                "characters": [],
+                "art_direction": {
+                    "style": "flat_comic_2d",
+                    "palette": {
+                        "bg_hex": "#0B4F7A",
+                        "bg_secondary_hex": "#072D4A",
+                        "accent_hex": "#FF8A1E",
+                        "primary_text_hex": "#FFF4DC",
+                        "ink_hex": "#141416",
+                    },
+                },
+                "cover": {"line_top": "SMOKE", "line_accent": "TEST!", "duration_sec": 1.0, "margin_top_px": 90},
+                "scenes": [
+                    {
+                        "id": "s1",
+                        "duration_sec": 1.0,
+                        "narration": "Um teste rapido",
+                        "visual_prompt": "Cartoon ocean ship bright comic ink lines",
+                        "camera_motion": "zoom_in",
+                    },
+                    {
+                        "id": "s2",
+                        "duration_sec": 1.0,
+                        "narration": "Sem cortar video",
+                        "visual_prompt": "Cartoon sailor smiling bright comic ink lines",
+                        "camera_motion": "zoom_out",
+                    },
+                ],
+            }
+            sb_path = tmp / "sb.json"
+            common.save_json(sb_path, sb)
+            wav = tmp / "short.wav"
+            self._make_tone_wav(ffmpeg, wav, duration=1.2, volume=0.05)
+            out_mp4 = tmp / "comic.mp4"
+            res = render_comic_reel.render_storyboard(sb_path, out_mp4, audio_path=wav)
+            meta = common.probe_media(out_mp4)
+            self.assertGreaterEqual(meta["duration_sec"], 1.95)
+            self.assertEqual(meta["color_space"], "bt709")
+            self.assertEqual(meta["color_range"], "tv")
+            self.assertTrue(res["qa"]["passed"], f"QA falhou: {res['qa']['checks']}")
+
+    def test_assemble_normalize_clip_mismatched_audio(self) -> None:
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            src = tmp / "src.mp4"
+            dst = tmp / "norm.mp4"
+            self._make_color_clip(ffmpeg, src, 640, 360, video_dur=3.0, audio_dur=1.2)
+            assemble_video.normalize_clip(src, dst, width=360, height=640, fps=30, target_lufs=-14.0)
+            meta = common.probe_media(dst)
+            self.assertGreaterEqual(meta["duration_sec"], 2.95)
+            self.assertEqual(meta["color_space"], "bt709")
+            self.assertEqual(meta["color_range"], "tv")
+            self.assertEqual(meta["pix_fmt"], "yuv420p")
+
+    def test_podcast_cutter_silence_detect_and_cut(self) -> None:
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            src = tmp / "pod.mp4"
+            out_mp4 = tmp / "cut.mp4"
+            # 1s tom + 1.2s silêncio + 1s tom
+            common.run_cmd(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=0x223344:s=640x360:r=30:d=3.2",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "aevalsrc='if(between(t,1.0,2.2),0,0.2*sin(2*PI*440*t))':s=48000:d=3.2",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    str(src),
+                ],
+                check=True,
+            )
+            dur, silences = podcast_cutter.detect_silences(src, threshold_db=-35.0, min_silence_sec=0.5)
+            self.assertGreaterEqual(len(silences), 1)
+            keeps = podcast_cutter.compute_keep_segments(silences, dur)
+            self.assertGreaterEqual(len(keeps), 2)
+            podcast_cutter.render_tight_vertical_cut(src, keeps, out_mp4, width=360, height=640)
+            meta = common.probe_media(out_mp4)
+            self.assertLess(meta["duration_sec"], 2.6)
+            self.assertEqual(meta["color_range"], "tv")
+            self.assertEqual(meta["color_space"], "bt709")
+
+    def test_ass_captions_burn_with_bundled_fonts(self) -> None:
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        if not render_comic_reel.detect_libass(ffmpeg):
+            self.skipTest("FFmpeg sem suporte a libass")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            src = tmp / "in.mp4"
+            out_mp4 = tmp / "sub.mp4"
+            ass_path = tmp / "cap.ass"
+            self._make_color_clip(ffmpeg, src, 360, 640, video_dur=2.0, audio_dur=2.0)
+            ass_txt = ass_captions.build_ass_karaoke(
+                [
+                    {"text": "Teste", "start": 0.1, "end": 0.6},
+                    {"text": "karaokê", "start": 0.85, "end": 1.6},
+                ],
+                width=360,
+                height=640,
+                font_size=32,
+                margin_v=80,
+            )
+            ass_path.write_text(ass_txt, encoding="utf-8")
+            ass_captions.burn_ass_into_video(src, ass_path, out_mp4)
+            meta = common.probe_media(out_mp4)
+            self.assertEqual(meta["color_range"], "tv")
+            self.assertEqual(meta["color_space"], "bt709")
+
+
 if __name__ == "__main__":
     unittest.main()

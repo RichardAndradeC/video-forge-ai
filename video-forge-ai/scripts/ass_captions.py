@@ -12,18 +12,15 @@ import re
 from pathlib import Path
 from typing import Any
 
-from common import configure_utf8, find_ffmpeg, load_json, run_cmd
+from common import build_ass_filter, configure_utf8, find_ffmpeg, load_json, run_cmd
 
 
 def format_ass_time(seconds: float) -> str:
-    sec = max(0.0, seconds)
-    h = int(sec // 3600)
-    m = int((sec % 3600) // 60)
-    s = int(sec % 60)
-    cs = int(round((sec - int(sec)) * 100))
-    if cs >= 100:
-        cs -= 100
-        s += 1
+    """Formata segundos em H:MM:SS.cc com carry exato de centésimos -> segundos -> minutos -> horas."""
+    total_cs = int(round(max(0.0, seconds) * 100))
+    h, rem = divmod(total_cs, 360_000)
+    m, rem = divmod(rem, 6_000)
+    s, cs = divmod(rem, 100)
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
@@ -66,6 +63,67 @@ def parse_srt(raw: str) -> list[dict[str, Any]]:
     return words
 
 
+def sanitize_words(words: list[dict[str, Any]], *, min_word_dur: float = 0.05) -> list[dict[str, Any]]:
+    """Ordena palavras e elimina timestamps negativos ou sobrepostos (comuns no Whisper)."""
+    cleaned: list[dict[str, Any]] = []
+    for raw in words:
+        text = str(raw.get("text", "")).replace("{", "").replace("}", "").strip()
+        if not text:
+            continue
+        start = max(0.0, float(raw.get("start", 0.0)))
+        end = max(start + min_word_dur, float(raw.get("end", start + min_word_dur)))
+        cleaned.append({"text": text, "start": round(start, 3), "end": round(end, 3)})
+    cleaned.sort(key=lambda w: (w["start"], w["end"]))
+
+    for idx in range(1, len(cleaned)):
+        prev = cleaned[idx - 1]
+        curr = cleaned[idx]
+        if curr["start"] < prev["end"]:
+            # Primeiro tenta encurtar a palavra anterior até o início da próxima
+            if curr["start"] - prev["start"] >= min_word_dur:
+                prev["end"] = round(curr["start"], 3)
+            else:
+                prev["end"] = round(prev["start"] + min_word_dur, 3)
+                curr["start"] = prev["end"]
+                curr["end"] = round(max(curr["end"], curr["start"] + min_word_dur), 3)
+    return cleaned
+
+
+def group_words_into_lines(
+    words: list[dict[str, Any]],
+    *,
+    max_words_per_line: int = 4,
+    max_duration_sec: float = 2.6,
+    gap_break_sec: float = 0.45,
+) -> list[list[dict[str, Any]]]:
+    """Agrupa palavras respeitando pontuação, pausas internas e duração máxima do bloco."""
+    if not words:
+        return []
+    chunks: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    for word in words:
+        if current:
+            prev = current[-1]
+            gap = float(word["start"]) - float(prev["end"])
+            projected_dur = float(word["end"]) - float(current[0]["start"])
+            prev_text = str(prev["text"]).rstrip()
+            strong_break = bool(prev_text and prev_text[-1] in ".!?:;")
+            soft_break = bool(prev_text and prev_text[-1] in "," and len(current) >= 2)
+            if (
+                len(current) >= max_words_per_line
+                or gap >= gap_break_sec
+                or projected_dur > max_duration_sec
+                or strong_break
+                or soft_break
+            ):
+                chunks.append(current)
+                current = []
+        current.append(word)
+    if current:
+        chunks.append(current)
+    return chunks
+
+
 def build_ass_karaoke(
     words: list[dict[str, Any]],
     *,
@@ -77,6 +135,8 @@ def build_ass_karaoke(
     highlight_hex: str = "#E5D64B",
     outline_hex: str = "#16181C",
     max_words_per_line: int = 4,
+    max_duration_sec: float = 2.6,
+    gap_break_sec: float = 0.45,
     margin_v: int = 380,
 ) -> str:
     primary = hex_to_ass_bgr(primary_hex)
@@ -98,28 +158,46 @@ def build_ass_karaoke(
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
         ]
     )
+    sanitized = sanitize_words(words)
+    chunks = group_words_into_lines(
+        sanitized,
+        max_words_per_line=max_words_per_line,
+        max_duration_sec=max_duration_sec,
+        gap_break_sec=gap_break_sec,
+    )
     events: list[str] = []
-    for i in range(0, len(words), max_words_per_line):
-        chunk = words[i : i + max_words_per_line]
-        if not chunk:
-            continue
+    for idx, chunk in enumerate(chunks):
         start = float(chunk[0]["start"])
-        end = float(chunk[-1]["end"]) + 0.12
-        karaoke_parts = []
-        for w in chunk:
-            dur_cs = max(8, int(round((float(w["end"]) - float(w["start"])) * 100)))
+        raw_end = float(chunk[-1]["end"]) + 0.12
+        if idx + 1 < len(chunks):
+            next_start = float(chunks[idx + 1][0]["start"])
+            end = max(start + 0.05, min(raw_end, next_start - 0.01))
+        else:
+            end = max(start + 0.05, raw_end)
+
+        karaoke_parts: list[str] = []
+        prev_end = start
+        for w_idx, w in enumerate(chunk):
+            w_start = float(w["start"])
+            w_end = float(w["end"])
+            if w_idx > 0:
+                gap_cs = int(round(max(0.0, w_start - prev_end) * 100))
+                if gap_cs >= 5:
+                    karaoke_parts.append(f"{{\\k{gap_cs}}}")
+            dur_cs = max(5, int(round((w_end - w_start) * 100)))
             safe_txt = str(w["text"]).replace("{", "").replace("}", "")
             karaoke_parts.append(f"{{\\kf{dur_cs}}}{safe_txt}")
+            prev_end = w_end
         line_text = " ".join(karaoke_parts)
         events.append(f"Dialogue: 0,{format_ass_time(start)},{format_ass_time(end)},Default,,0,0,0,,{line_text}")
     return header + "\n" + "\n".join(events) + "\n"
 
 
-def burn_ass_into_video(video_path: Path, ass_path: Path, out_mp4: Path) -> None:
+def burn_ass_into_video(video_path: Path, ass_path: Path, out_mp4: Path, *, fonts_dir: Path | None = None) -> None:
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
         raise RuntimeError("FFmpeg não encontrado.")
-    esc = ass_path.resolve().as_posix().replace(":", r"\:")
+    vf = build_ass_filter(ass_path, fonts_dir=fonts_dir)
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     run_cmd(
         [
@@ -128,13 +206,15 @@ def burn_ass_into_video(video_path: Path, ass_path: Path, out_mp4: Path) -> None
             "-i",
             str(video_path),
             "-vf",
-            f"ass='{esc}'",
+            vf,
             "-c:v",
             "libx264",
             "-profile:v",
             "high",
             "-pix_fmt",
             "yuv420p",
+            "-color_range",
+            "tv",
             "-color_primaries",
             "bt709",
             "-color_trc",

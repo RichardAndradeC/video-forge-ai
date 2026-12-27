@@ -44,6 +44,7 @@
           "start": { "type": "number", "minimum": 0 },
           "end": { "type": "number", "minimum": 0 },
           "viral_score": { "type": "number", "minimum": 0, "maximum": 100 },
+          "score_source": { "type": "string", "enum": ["transcript_heuristic", "default_no_transcript"] },
           "focus_x": { "type": "number", "minimum": 0, "maximum": 1 },
           "rubric": {
             "type": "object",

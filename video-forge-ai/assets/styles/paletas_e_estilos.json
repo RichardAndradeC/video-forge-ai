@@ -114,7 +114,7 @@
         "accent": "#FF8A1E",
         "alert": "#E63946"
       },
-      "typography": { "display": "DejaVu Sans", "body": "DejaVu Sans", "mono": "IBM Plex Mono" },
+      "typography": { "display": "Bangers", "body": "Anton", "mono": "IBM Plex Mono" },
       "motion": { "fps": 30, "stop_motion_fps": 15, "easing": [0.78, 0.0, 0.22, 1.0] },
       "texture": { "paper_opacity": 0.0, "grain_opacity": 0.06, "cutout_style": "sat" },
       "grade_default": "warm",

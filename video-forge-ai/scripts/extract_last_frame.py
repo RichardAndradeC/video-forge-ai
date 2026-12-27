@@ -11,18 +11,18 @@ from __future__ import annotations
 
 import argparse
 import shutil
+import statistics
 import tempfile
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-from PIL import Image
-
 from common import configure_utf8, find_ffmpeg, probe_media, run_cmd, save_json
 
 
-def laplacian_sharpness(gray: np.ndarray) -> float:
+def laplacian_sharpness(gray: Any) -> float:
     """Calcula variância do operador Laplaciano (2D) via NumPy puro (zero dependência extra)."""
+    import numpy as np  # type: ignore
+
     arr = gray.astype(np.float32)
     if arr.shape[0] < 3 or arr.shape[1] < 3:
         return 0.0
@@ -38,6 +38,9 @@ def laplacian_sharpness(gray: np.ndarray) -> float:
 
 def evaluate_frame_quality(image_path: Path, min_sharpness: float = 35.0, min_luma: float = 12.0) -> dict[str, Any]:
     """Retorna métricas de nitidez e luminância média para um frame PNG/JPG."""
+    import numpy as np  # type: ignore
+    from PIL import Image  # type: ignore
+
     gray = np.asarray(Image.open(image_path).convert("L"), dtype=np.float32)
     sharp = laplacian_sharpness(gray)
     mean_luma = float(np.mean(gray))
@@ -50,7 +53,105 @@ def evaluate_frame_quality(image_path: Path, min_sharpness: float = 35.0, min_lu
         "mean_luma": round(mean_luma, 2),
         "std_luma": round(std_luma, 2),
         "is_black_or_fade": is_black_or_fade,
+        "is_relative_fade": False,
         "is_valid": is_valid,
+    }
+
+
+def flag_fade_candidates(
+    metrics_list: list[dict[str, Any]],
+    *,
+    min_sharpness: float = 35.0,
+    min_luma: float = 12.0,
+    min_luma_ratio: float = 0.65,
+    fade_drop_ratio: float = 0.18,
+) -> list[dict[str, Any]]:
+    """Rejeita frames em fade-out usando limiar relativo à mediana da janela e queda monotônica."""
+    if not metrics_list:
+        return []
+    lumas = [float(m["mean_luma"]) for m in metrics_list]
+    median_luma = float(statistics.median(lumas))
+    relative_floor = max(min_luma, median_luma * min_luma_ratio)
+    peak_luma = max(lumas)
+
+    # Detecta tendência de fade-out na cauda (últimos frames caindo de forma consistente)
+    trailing_fade_indices: set[int] = set()
+    if len(lumas) >= 3 and peak_luma > min_luma:
+        for idx in range(len(lumas) - 1, 0, -1):
+            curr = lumas[idx]
+            prev = lumas[idx - 1]
+            # Marca queda progressiva relevante em relação ao pico ou mediana da janela
+            if curr < prev * 0.96 and curr < max(median_luma, peak_luma) * (1.0 - fade_drop_ratio):
+                trailing_fade_indices.add(idx)
+            else:
+                break
+
+    flagged: list[dict[str, Any]] = []
+    for idx, m in enumerate(metrics_list):
+        item = dict(m)
+        mean_luma = float(item["mean_luma"])
+        std_luma = float(item["std_luma"])
+        sharp = float(item["sharpness"])
+        abs_bad = mean_luma < min_luma or std_luma < 6.0
+        rel_fade = (median_luma > min_luma and mean_luma < relative_floor) or (idx in trailing_fade_indices)
+        item["median_luma"] = round(median_luma, 2)
+        item["luma_floor"] = round(relative_floor, 2)
+        item["is_relative_fade"] = bool(rel_fade)
+        item["is_black_or_fade"] = bool(abs_bad or rel_fade)
+        item["is_valid"] = (not item["is_black_or_fade"]) and sharp >= min_sharpness
+        flagged.append(item)
+    return flagged
+
+
+def select_best_from_metrics(
+    evaluations: list[tuple[Path, dict[str, Any]]],
+    *,
+    min_sharpness: float = 35.0,
+    min_luma: float = 12.0,
+    min_luma_ratio: float = 0.65,
+) -> tuple[Path, dict[str, Any]]:
+    """Seleciona o melhor frame a partir de métricas já calculadas (testável sem NumPy)."""
+    if not evaluations:
+        raise ValueError("Nenhum frame disponível para avaliação.")
+    paths = [p for p, _ in evaluations]
+    flagged = flag_fade_candidates(
+        [e for _, e in evaluations],
+        min_sharpness=min_sharpness,
+        min_luma=min_luma,
+        min_luma_ratio=min_luma_ratio,
+    )
+    enriched = list(zip(paths, flagged))
+    last_path, last_eval = enriched[-1]
+    if last_eval["is_valid"]:
+        return last_path, {
+            "selected": str(last_path.name),
+            "fallback_used": False,
+            "reason": "Último frame aprovado em nitidez e luminância (sem fade).",
+            "selected_metrics": last_eval,
+            "candidates": flagged,
+        }
+
+    # Procura de trás para frente pelo frame válido mais próximo do fim
+    for path, ev in reversed(enriched[:-1]):
+        if ev["is_valid"]:
+            return path, {
+                "selected": str(path.name),
+                "fallback_used": True,
+                "reason": "Último frame rejeitado (fade relativo/escuro/borrão); selecionado frame válido mais próximo do fim.",
+                "selected_metrics": ev,
+                "candidates": flagged,
+            }
+
+    # Se nenhum atingir todos os critérios, evita frames de fade e escolhe o mais nítido disponível
+    non_black = [(p, e) for p, e in enriched if not e["is_black_or_fade"]]
+    pool = non_black if non_black else enriched
+    best_path, best_eval = max(pool, key=lambda item: (item[1]["mean_luma"] >= item[1]["luma_floor"], item[1]["sharpness"]))
+    return best_path, {
+        "selected": str(best_path.name),
+        "fallback_used": True,
+        "reason": "Nenhum frame atingiu o limite ideal; selecionado o mais nítido disponível sem fade na reta final.",
+        "selected_metrics": best_eval,
+        "candidates": flagged,
     }
 
 
@@ -59,43 +160,18 @@ def select_best_tail_frame(
     *,
     min_sharpness: float = 35.0,
     min_luma: float = 12.0,
+    min_luma_ratio: float = 0.65,
 ) -> tuple[Path, dict[str, Any]]:
     """Prefere o último frame se válido; senão escolhe o frame válido mais próximo do fim."""
     if not frame_paths:
         raise ValueError("Nenhum frame disponível para avaliação.")
     evaluations = [(p, evaluate_frame_quality(p, min_sharpness=min_sharpness, min_luma=min_luma)) for p in frame_paths]
-    last_path, last_eval = evaluations[-1]
-    if last_eval["is_valid"]:
-        return last_path, {
-            "selected": str(last_path.name),
-            "fallback_used": False,
-            "reason": "Último frame aprovado em nitidez e luminância.",
-            "selected_metrics": last_eval,
-            "candidates": [e for _, e in evaluations],
-        }
-
-    # Procura de trás para frente pelo frame válido mais próximo do fim
-    for path, ev in reversed(evaluations[:-1]):
-        if ev["is_valid"]:
-            return path, {
-                "selected": str(path.name),
-                "fallback_used": True,
-                "reason": "Último frame rejeitado (fade/escuro/borrão); selecionado frame válido mais próximo do fim.",
-                "selected_metrics": ev,
-                "candidates": [e for _, e in evaluations],
-            }
-
-    # Se nenhum atingir min_sharpness, escolhe o menos escuro com maior nitidez
-    non_black = [(p, e) for p, e in evaluations if not e["is_black_or_fade"]]
-    pool = non_black if non_black else evaluations
-    best_path, best_eval = max(pool, key=lambda item: item[1]["sharpness"])
-    return best_path, {
-        "selected": str(best_path.name),
-        "fallback_used": True,
-        "reason": "Nenhum frame atingiu o limite ideal; selecionado o mais nítido disponível na reta final.",
-        "selected_metrics": best_eval,
-        "candidates": [e for _, e in evaluations],
-    }
+    return select_best_from_metrics(
+        evaluations,
+        min_sharpness=min_sharpness,
+        min_luma=min_luma,
+        min_luma_ratio=min_luma_ratio,
+    )
 
 
 def extract_last_clean_frame(
@@ -106,6 +182,7 @@ def extract_last_clean_frame(
     sample_fps: float = 4.0,
     min_sharpness: float = 35.0,
     min_luma: float = 12.0,
+    min_luma_ratio: float = 0.65,
 ) -> dict[str, Any]:
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
@@ -135,6 +212,7 @@ def extract_last_clean_frame(
             candidates,
             min_sharpness=min_sharpness,
             min_luma=min_luma,
+            min_luma_ratio=min_luma_ratio,
         )
         output_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(best_frame, output_path)
@@ -153,6 +231,7 @@ def main() -> int:
     parser.add_argument("--sample-fps", type=float, default=4.0)
     parser.add_argument("--min-sharpness", type=float, default=35.0)
     parser.add_argument("--min-luma", type=float, default=12.0)
+    parser.add_argument("--min-luma-ratio", type=float, default=0.65, help="Fração mínima da mediana de luminância da janela (rejeita fade-out).")
     parser.add_argument("--report", help="Caminho opcional para salvar relatório JSON.")
     args = parser.parse_args()
 
@@ -163,6 +242,7 @@ def main() -> int:
         sample_fps=args.sample_fps,
         min_sharpness=args.min_sharpness,
         min_luma=args.min_luma,
+        min_luma_ratio=args.min_luma_ratio,
     )
     if args.report:
         save_json(Path(args.report).resolve(), report)

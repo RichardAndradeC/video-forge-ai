@@ -70,24 +70,58 @@ def add_item(
     return item
 
 
+def escape_ics_text(value: str) -> str:
+    """Escapa texto para campos TEXT do iCalendar (RFC 5545)."""
+    return (
+        str(value)
+        .replace("\\", "\\\\")
+        .replace("\r\n", "\\n")
+        .replace("\r", "\\n")
+        .replace("\n", "\\n")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+    )
+
+
+def parse_scheduled_datetime(raw: str, tz_name: str = "America/Bahia") -> dt.datetime:
+    """Interpreta ISO-8601 exigindo offset explícito ou aplicando ZoneInfo(tz_name)."""
+    dt_obj = dt.datetime.fromisoformat(raw)
+    if dt_obj.tzinfo is not None:
+        return dt_obj
+    try:
+        from zoneinfo import ZoneInfo
+
+        return dt_obj.replace(tzinfo=ZoneInfo(tz_name))
+    except Exception as exc:
+        raise ValueError(
+            f"Datetime sem fuso horário ('{raw}') e base IANA '{tz_name}' indisponível. "
+            "Informe offset explícito (ex.: -03:00) ou instale o pacote `tzdata`."
+        ) from exc
+
+
 def export_ics(queue: dict[str, Any], out_path: Path) -> None:
+    tz_name = str(queue.get("timezone", "America/Bahia"))
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
         "PRODID:-//video-forge-ai//Calendario Local//PT-BR",
-        f"X-WR-TIMEZONE:{queue.get('timezone', 'America/Bahia')}",
+        f"X-WR-TIMEZONE:{escape_ics_text(tz_name)}",
     ]
     for item in queue.get("items", []):
-        dt_obj = dt.datetime.fromisoformat(item["scheduled_for"])
+        dt_obj = parse_scheduled_datetime(item["scheduled_for"], tz_name=tz_name)
         stamp = dt_obj.astimezone(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        summary = escape_ics_text(f"[{item['platform'].upper()}] {item['title']}")
+        description = escape_ics_text(
+            f"Modo: {item['mode']} | Status: {item['status']} | Arquivo: {item['media_path']}"
+        )
         lines.extend(
             [
                 "BEGIN:VEVENT",
                 f"UID:{item['id']}@video-forge-ai.local",
                 f"DTSTAMP:{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}",
                 f"DTSTART:{stamp}",
-                f"SUMMARY:[{item['platform'].upper()}] {item['title']}",
-                f"DESCRIPTION:Modo: {item['mode']} | Status: {item['status']} | Arquivo: {item['media_path']}",
+                f"SUMMARY:{summary}",
+                f"DESCRIPTION:{description}",
                 "END:VEVENT",
             ]
         )

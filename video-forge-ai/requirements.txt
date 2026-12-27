@@ -9,6 +9,7 @@ imageio-ffmpeg>=0.5.1
 playwright>=1.50.0
 jsonschema>=4.23.0
 python-dotenv>=1.0.1
+tzdata>=2024.1; sys_platform == "win32"
 
 # Testes locais
 pytest>=8.3.0

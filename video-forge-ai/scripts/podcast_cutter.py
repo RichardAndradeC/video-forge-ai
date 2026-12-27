@@ -19,7 +19,78 @@ from pathlib import Path
 from typing import Any
 
 from assemble_video import compute_reframe_crop
-from common import configure_utf8, find_ffmpeg, probe_media, run_cmd, save_json, validate_against_schema
+from ass_captions import parse_srt
+from common import (
+    build_two_pass_loudnorm_filter,
+    configure_utf8,
+    find_ffmpeg,
+    load_json,
+    probe_media,
+    run_cmd,
+    save_json,
+    validate_against_schema,
+)
+from qa_check import run_media_qa
+
+HOOK_TOKENS = (
+    "por que",
+    "porque",
+    "segredo",
+    "erro",
+    "nunca",
+    "ninguém",
+    "ninguem",
+    "verdade",
+    "como",
+    "descobri",
+    "cuidado",
+    "olha",
+    "mas ",
+    "secret",
+    "mistake",
+    "never",
+    "why",
+    "nobody",
+    "truth",
+)
+TENSION_TOKENS = (
+    "problema",
+    "crise",
+    "choque",
+    "perigo",
+    "absurdo",
+    "medo",
+    "impossível",
+    "impossivel",
+    "guerra",
+    "travou",
+    "perdeu",
+    "dinheiro",
+    "milhões",
+    "milhoes",
+    "bilhões",
+    "bilhoes",
+    "crash",
+    "warning",
+)
+PAYOFF_TOKENS = (
+    "resultado",
+    "por isso",
+    "no final",
+    "a lição",
+    "a licao",
+    "lição",
+    "licao",
+    "aconteceu",
+    "prova",
+    "conclusão",
+    "conclusao",
+    "aprenda",
+    "therefore",
+    "result",
+    "because",
+)
+DANGLING_STARTERS = ("então", "entao", "tipo", "assim", "mas aí", "mas ai", "né", "ne", "uh", "ah")
 
 
 def has_faster_whisper() -> bool:
@@ -101,6 +172,149 @@ def score_viral_candidate(hook: float, clarity: float, tension: float, payoff: f
     return round(min(100.0, max(0.0, hook + clarity + tension + payoff)), 1)
 
 
+def score_transcript_window(text: str, duration_sec: float) -> dict[str, Any]:
+    """Pontua um trecho de transcrição usando sinais de gancho, clareza, tensão, payoff e ritmo."""
+    clean = " ".join((text or "").split())
+    low = clean.lower()
+    tokens = clean.split()
+    word_count = len(tokens)
+    if word_count == 0 or duration_sec <= 0:
+        return {
+            "viral_score": 0.0,
+            "score_source": "default_no_transcript",
+            "rubric": {
+                "hook_strength": 0.0,
+                "clarity_standalone": 0.0,
+                "emotional_tension": 0.0,
+                "payoff_or_twist": 0.0,
+            },
+        }
+
+    opening = " ".join(tokens[:12]).lower()
+    ending = " ".join(tokens[-18:]).lower()
+    hook_hits = sum(1 for kw in HOOK_TOKENS if kw in opening)
+    has_num = bool(re.search(r"\d+", opening))
+    has_q_open = "?" in " ".join(tokens[:16])
+    hook_strength = min(25.0, 7.0 + hook_hits * 5.0 + (4.0 if has_num else 0.0) + (5.0 if has_q_open else 0.0))
+
+    wpm = word_count / (duration_sec / 60.0)
+    clarity = 14.0
+    if 125.0 <= wpm <= 195.0:
+        clarity += 6.0
+    elif 95.0 <= wpm <= 220.0:
+        clarity += 3.0
+    else:
+        clarity -= 2.0
+    if 35 <= word_count <= 180:
+        clarity += 3.0
+    if opening.startswith(DANGLING_STARTERS):
+        clarity -= 5.0
+    clarity_standalone = max(0.0, min(25.0, clarity))
+
+    tension_hits = sum(1 for kw in TENSION_TOKENS if kw in low)
+    excl_q_count = clean.count("!") + clean.count("?")
+    emotional_tension = min(25.0, 6.0 + tension_hits * 4.5 + min(8.0, excl_q_count * 2.5))
+
+    payoff_hits = sum(1 for kw in PAYOFF_TOKENS if kw in ending or kw in low)
+    clean_close = clean.endswith((".", "!", "?"))
+    payoff_or_twist = min(25.0, 7.0 + payoff_hits * 5.0 + (5.0 if clean_close else 0.0))
+
+    rubric = {
+        "hook_strength": round(hook_strength, 1),
+        "clarity_standalone": round(clarity_standalone, 1),
+        "emotional_tension": round(emotional_tension, 1),
+        "payoff_or_twist": round(payoff_or_twist, 1),
+    }
+    return {
+        "viral_score": score_viral_candidate(
+            rubric["hook_strength"],
+            rubric["clarity_standalone"],
+            rubric["emotional_tension"],
+            rubric["payoff_or_twist"],
+        ),
+        "score_source": "transcript_heuristic",
+        "rubric": rubric,
+    }
+
+
+def load_transcript_words(*, words_path: Path | None = None, srt_path: Path | None = None) -> list[dict[str, Any]]:
+    if words_path and words_path.exists():
+        data = load_json(words_path)
+        return data.get("words", data if isinstance(data, list) else [])
+    if srt_path and srt_path.exists():
+        return parse_srt(srt_path.read_text(encoding="utf-8"))
+    return []
+
+
+def build_candidate_clips(
+    duration: float,
+    words: list[dict[str, Any]] | None = None,
+    *,
+    target_window_sec: float = 45.0,
+    max_clips: int = 5,
+) -> list[dict[str, Any]]:
+    """Gera clipes ranqueados via transcrição; sem transcrição, marca honestamente como default."""
+    if not words:
+        return [
+            {
+                "id": "clip_01",
+                "title": "Corte Principal (sem transcrição — revisar manualmente)",
+                "start": 0.0,
+                "end": round(min(duration, 60.0), 3),
+                "viral_score": score_viral_candidate(12, 13, 12, 13),
+                "score_source": "default_no_transcript",
+                "focus_x": 0.5,
+                "rubric": {
+                    "hook_strength": 12,
+                    "clarity_standalone": 13,
+                    "emotional_tension": 12,
+                    "payoff_or_twist": 13,
+                },
+            }
+        ]
+
+    # Divide a transcrição em janelas naturais (~target_window_sec) respeitando pontuação quando possível
+    ordered = sorted(words, key=lambda w: float(w.get("start", 0.0)))
+    windows: list[list[dict[str, Any]]] = []
+    bucket: list[dict[str, Any]] = []
+    for w in ordered:
+        bucket.append(w)
+        win_dur = float(bucket[-1].get("end", 0.0)) - float(bucket[0].get("start", 0.0))
+        ends_sentence = str(w.get("text", "")).rstrip().endswith((".", "!", "?"))
+        if win_dur >= target_window_sec * 0.7 and ends_sentence:
+            windows.append(bucket)
+            bucket = []
+        elif win_dur >= target_window_sec:
+            windows.append(bucket)
+            bucket = []
+    if bucket:
+        windows.append(bucket)
+
+    clips: list[dict[str, Any]] = []
+    for idx, win in enumerate(windows, start=1):
+        start = max(0.0, float(win[0].get("start", 0.0)))
+        end = min(duration, float(win[-1].get("end", start + 1.0))) if duration > 0 else float(win[-1].get("end", start + 1.0))
+        text = " ".join(str(w.get("text", "")).strip() for w in win if str(w.get("text", "")).strip())
+        scored = score_transcript_window(text, max(0.5, end - start))
+        snippet = " ".join(text.split()[:9])
+        if len(text.split()) > 9:
+            snippet += "…"
+        clips.append(
+            {
+                "id": f"clip_{idx:02d}",
+                "title": snippet or f"Corte {idx:02d}",
+                "start": round(start, 3),
+                "end": round(end, 3),
+                "viral_score": scored["viral_score"],
+                "score_source": scored["score_source"],
+                "focus_x": 0.5,
+                "rubric": scored["rubric"],
+            }
+        )
+    clips.sort(key=lambda c: c["viral_score"], reverse=True)
+    return clips[:max_clips]
+
+
 def transcribe_optional(video_path: Path, *, model_size: str = "small", language: str = "pt") -> list[dict[str, Any]]:
     if not has_faster_whisper():
         raise RuntimeError("faster-whisper não instalado. Instale via `requirements-optional.txt` ou forneça SRT.")
@@ -160,6 +374,8 @@ def render_tight_vertical_cut(
                     "high",
                     "-crf",
                     "21",
+                    "-color_range",
+                    "tv",
                     "-color_primaries",
                     "bt709",
                     "-color_trc",
@@ -181,6 +397,7 @@ def render_tight_vertical_cut(
 
         list_file = tmp / "list.txt"
         list_file.write_text("\n".join(list_lines) + "\n", encoding="utf-8")
+        raw_concat = tmp / "raw_concat.mp4"
         run_cmd(
             [
                 ffmpeg,
@@ -191,8 +408,21 @@ def render_tight_vertical_cut(
                 "0",
                 "-i",
                 str(list_file),
+                "-c",
+                "copy",
+                str(raw_concat),
+            ],
+            check=True,
+        )
+        ln_filter = build_two_pass_loudnorm_filter(raw_concat, target_lufs=target_lufs, true_peak=-1.0, lra=9.0)
+        run_cmd(
+            [
+                ffmpeg,
+                "-y",
+                "-i",
+                str(raw_concat),
                 "-af",
-                f"loudnorm=I={target_lufs}:TP=-1.0:LRA=9",
+                ln_filter,
                 "-c:v",
                 "copy",
                 "-c:a",
@@ -222,6 +452,8 @@ def main() -> int:
     p_an.add_argument("--out-edl", default="work/podcast_edl.json")
     p_an.add_argument("--threshold-db", type=float, default=-35.0)
     p_an.add_argument("--min-silence", type=float, default=0.55)
+    p_an.add_argument("--words", default=None, help="palavras.json opcional para pontuar ganchos com transcrição real.")
+    p_an.add_argument("--srt", default=None, help="Arquivo .srt opcional para pontuar ganchos com transcrição real.")
     p_an.add_argument("--transcribe", action="store_true", help="Tenta transcrever com faster-whisper (opcional).")
     p_an.add_argument("--words-out", default="work/podcast_words.json")
 
@@ -230,12 +462,26 @@ def main() -> int:
     p_cut.add_argument("--edl", required=True)
     p_cut.add_argument("--out", required=True)
     p_cut.add_argument("--focus-x", type=float, default=0.5)
+    p_cut.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
+    p_cut.add_argument("--qa-report", default=None, help="Salva relatório JSON do QA neste caminho.")
 
     args = parser.parse_args()
     if args.command == "analyze":
         vp = Path(args.video).resolve()
         duration, silences = detect_silences(vp, threshold_db=args.threshold_db, min_silence_sec=args.min_silence)
         keeps = compute_keep_segments(silences, duration)
+        words = load_transcript_words(
+            words_path=Path(args.words).resolve() if args.words else None,
+            srt_path=Path(args.srt).resolve() if args.srt else None,
+        )
+        if not words and args.transcribe:
+            if has_faster_whisper():
+                words = transcribe_optional(vp)
+                save_json(Path(args.words_out).resolve(), {"words": words, "word_tokens": len(words)})
+                print(f"[OK] Transcrição salva em {args.words_out} ({len(words)} palavras).")
+            else:
+                print("[INFO] faster-whisper não instalado; importe um SRT/--words ou instale `requirements-optional.txt`.")
+        clips = build_candidate_clips(duration, words)
         edl: dict[str, Any] = {
             "schema_version": "1.0.0",
             "source_video": str(vp),
@@ -244,38 +490,15 @@ def main() -> int:
             "min_silence_sec": args.min_silence,
             "silences_detected": silences,
             "keep_segments": keeps,
-            "clips": [
-                {
-                    "id": "clip_01",
-                    "title": "Corte Principal (ajustar após transcrição)",
-                    "start": 0.0,
-                    "end": round(min(duration, 60.0), 3),
-                    "viral_score": score_viral_candidate(18, 20, 16, 16),
-                    "focus_x": 0.5,
-                    "rubric": {
-                        "hook_strength": 18,
-                        "clarity_standalone": 20,
-                        "emotional_tension": 16,
-                        "payoff_or_twist": 16,
-                    },
-                }
-            ],
+            "clips": clips,
         }
         errs = validate_against_schema(edl, "podcast_edl.schema.json")
         if errs:
             raise SystemExit(f"[ERRO] EDL inválida: {errs}")
         save_json(Path(args.out_edl).resolve(), edl)
-        print(f"[OK] EDL salva em {args.out_edl} ({len(silences)} silêncios, {len(keeps)} trechos úteis).")
-        if args.transcribe:
-            if has_faster_whisper():
-                words = transcribe_optional(vp)
-                save_json(Path(args.words_out).resolve(), {"words": words, "word_tokens": len(words)})
-                print(f"[OK] Transcrição salva em {args.words_out} ({len(words)} palavras).")
-            else:
-                print("[INFO] faster-whisper não instalado; importe um SRT ou instale `requirements-optional.txt`.")
+        src_mode = clips[0]["score_source"] if clips else "default_no_transcript"
+        print(f"[OK] EDL salva em {args.out_edl} ({len(silences)} silêncios, {len(keeps)} trechos úteis, {len(clips)} clipes, score={src_mode}).")
         return 0
-
-    from common import load_json
 
     edl_data = load_json(Path(args.edl).resolve())
     out_file = render_tight_vertical_cut(
@@ -285,6 +508,13 @@ def main() -> int:
         focus_x=args.focus_x,
     )
     print(f"[OK] Corte vertical sem silêncios salvo em: {out_file}")
+    if not args.skip_qa:
+        run_media_qa(
+            out_file,
+            expected_format="9:16",
+            target_lufs=-14.0,
+            report_out=Path(args.qa_report).resolve() if args.qa_report else None,
+        )
     return 0
 
 

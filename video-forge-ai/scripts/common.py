@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMAS_DIR = REPO_ROOT / "schemas"
+FONTS_DIR = REPO_ROOT / "assets" / "fonts"
 
 
 def configure_utf8() -> None:
@@ -147,6 +149,7 @@ def probe_media(path: Path) -> dict[str, Any]:
             "video_codec": video.get("codec_name") if video else None,
             "pix_fmt": video.get("pix_fmt") if video else None,
             "color_space": video.get("color_space") if video else None,
+            "color_range": video.get("color_range") if video else None,
             "has_audio": audio is not None,
             "audio_codec": audio.get("codec_name") if audio else None,
             "sample_rate": int(audio.get("sample_rate") or 0) if audio else 0,
@@ -182,3 +185,107 @@ def validate_against_schema(data: Any, schema_filename: str) -> list[str]:
 
     validator = jsonschema.Draft202012Validator(schema)
     return [f"{list(e.path)}: {e.message}" for e in sorted(validator.iter_errors(data), key=str)]
+
+
+def escape_ffmpeg_filter_path(path: Path) -> str:
+    """Escapa caminho para uso seguro em filtros FFmpeg (`ass='...'`, `:fontsdir='...'`)."""
+    return path.resolve().as_posix().replace(":", r"\:").replace("'", r"\'")
+
+
+def build_ass_filter(ass_path: Path, *, fonts_dir: Path | None = None) -> str:
+    """Constrói filtro `ass=...` apontando automaticamente para `assets/fonts` quando disponível."""
+    esc_ass = escape_ffmpeg_filter_path(ass_path)
+    fdir = fonts_dir if fonts_dir is not None else FONTS_DIR
+    if fdir and fdir.exists():
+        esc_fonts = escape_ffmpeg_filter_path(fdir)
+        return f"ass='{esc_ass}':fontsdir='{esc_fonts}'"
+    return f"ass='{esc_ass}'"
+
+
+def parse_loudnorm_json(stderr: str) -> dict[str, Any] | None:
+    """Extrai o bloco JSON emitido por `loudnorm=...:print_format=json` no stderr do FFmpeg."""
+    matches = re.findall(r"\{\s*\"input_i\"\s*:.*?\}", stderr or "", flags=re.S)
+    if not matches:
+        return None
+    try:
+        data = json.loads(matches[-1])
+        input_i = str(data.get("input_i", ""))
+        if input_i in {"", "-inf", "inf", "nan"}:
+            return None
+        return data
+    except Exception:
+        return None
+
+
+def measure_loudnorm_stats(
+    media_path: Path,
+    *,
+    target_lufs: float = -14.0,
+    true_peak: float = -1.0,
+    lra: float = 9.0,
+    start_sec: float | None = None,
+    duration_sec: float | None = None,
+) -> dict[str, Any] | None:
+    """Executa a 1ª passada de `loudnorm` para medir I, TP, LRA, thresh e offset reais."""
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        return None
+    cmd = [ffmpeg]
+    if start_sec is not None:
+        cmd.extend(["-ss", f"{start_sec:.3f}"])
+    cmd.extend(["-i", str(media_path)])
+    if duration_sec is not None:
+        cmd.extend(["-t", f"{duration_sec:.3f}"])
+    cmd.extend(
+        [
+            "-vn",
+            "-af",
+            f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}:print_format=json",
+            "-f",
+            "null",
+            "-",
+        ]
+    )
+    proc = run_cmd(cmd, check=False, timeout=300)
+    return parse_loudnorm_json(proc.stderr or "")
+
+
+def build_two_pass_loudnorm_filter(
+    media_path: Path,
+    *,
+    target_lufs: float = -14.0,
+    true_peak: float = -1.0,
+    lra: float = 9.0,
+    start_sec: float | None = None,
+    duration_sec: float | None = None,
+    fallback_stats: dict[str, Any] | None = None,
+) -> str:
+    """Retorna filtro `loudnorm` linear de 2ª passada (cai para 1 passada só se falhar/silêncio)."""
+    stats = fallback_stats
+    if stats is None:
+        stats = measure_loudnorm_stats(
+            media_path,
+            target_lufs=target_lufs,
+            true_peak=true_peak,
+            lra=lra,
+            start_sec=start_sec,
+            duration_sec=duration_sec,
+        )
+    if not stats:
+        return f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}"
+    try:
+        m_i = float(stats["input_i"])
+        m_tp = float(stats["input_tp"])
+        m_lra = float(stats["input_lra"])
+        m_th = float(stats["input_thresh"])
+        offset = float(stats.get("target_offset", 0.0))
+        if any(str(v).lower() in {"nan", "inf", "-inf"} for v in (m_i, m_tp, m_lra, m_th, offset)):
+            return f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}"
+        return (
+            f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}"
+            f":measured_I={m_i:.2f}:measured_TP={m_tp:.2f}:measured_LRA={m_lra:.2f}"
+            f":measured_thresh={m_th:.2f}:offset={offset:.2f}:linear=true"
+        )
+    except (KeyError, ValueError, TypeError):
+        return f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}"
+

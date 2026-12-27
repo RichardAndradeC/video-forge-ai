@@ -16,7 +16,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from common import configure_utf8, find_ffmpeg, load_json, probe_media, run_cmd, validate_against_schema
+from common import build_two_pass_loudnorm_filter, configure_utf8, find_ffmpeg, load_json, probe_media, run_cmd, validate_against_schema
+from qa_check import run_media_qa
 
 
 def format_timestamp(seconds: float) -> str:
@@ -57,8 +58,13 @@ def normalize_clip(
         f"crop={width}:{height},setsar=1,fps={fps},format=yuv420p"
     )
     cmd = [ffmpeg, "-y", "-i", str(src)]
-    if not meta["has_audio"]:
+    target_dur = float(meta.get("duration_sec") or 0.0)
+    if meta["has_audio"]:
+        ln_filter = build_two_pass_loudnorm_filter(src, target_lufs=target_lufs, true_peak=-1.0, lra=9.0)
+        af_filter = f"{ln_filter},apad" if target_dur > 0 else ln_filter
+    else:
         cmd.extend(["-f", "lavfi", "-i", f"anullsrc=channel_layout=stereo:sample_rate={sample_rate}"])
+        af_filter = "anull"
     cmd.extend(
         [
             "-vf",
@@ -71,6 +77,8 @@ def normalize_clip(
             "medium",
             "-crf",
             "20",
+            "-color_range",
+            "tv",
             "-color_primaries",
             "bt709",
             "-color_trc",
@@ -78,7 +86,7 @@ def normalize_clip(
             "-colorspace",
             "bt709",
             "-af",
-            f"loudnorm=I={target_lufs}:TP=-1.0:LRA=9",
+            af_filter,
             "-c:a",
             "aac",
             "-b:a",
@@ -87,7 +95,7 @@ def normalize_clip(
             str(sample_rate),
             "-ac",
             "2",
-            "-shortest",
+            *(["-t", f"{target_dur:.3f}"] if target_dur > 0 else []),
             "-movflags",
             "+faststart",
             str(dst),
@@ -233,6 +241,8 @@ def reframe_to_vertical(
             "medium",
             "-crf",
             "21",
+            "-color_range",
+            "tv",
             "-color_primaries",
             "bt709",
             "-color_trc",
@@ -240,7 +250,14 @@ def reframe_to_vertical(
             "-colorspace",
             "bt709",
             "-af",
-            f"loudnorm=I={target_lufs}:TP=-1.0:LRA=9",
+            build_two_pass_loudnorm_filter(
+                src,
+                target_lufs=target_lufs,
+                true_peak=-1.0,
+                lra=9.0,
+                start_sec=start,
+                duration_sec=duration,
+            ),
             "-c:a",
             "aac",
             "-b:a",
@@ -269,6 +286,8 @@ def main() -> int:
     p_concat.add_argument("--format", choices=["9:16", "16:9"], default=None)
     p_concat.add_argument("--out", required=True)
     p_concat.add_argument("--chapters-out", default=None)
+    p_concat.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
+    p_concat.add_argument("--qa-report", default=None, help="Salva relatório JSON do QA neste caminho.")
 
     p_ref = sub.add_parser("reframe", help="Corta 16:9 para 9:16 sem barras pretas.")
     p_ref.add_argument("--input", required=True)
@@ -276,6 +295,8 @@ def main() -> int:
     p_ref.add_argument("--start", type=float, default=0.0)
     p_ref.add_argument("--duration", type=float, default=None)
     p_ref.add_argument("--focus-x", type=float, default=0.5)
+    p_ref.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
+    p_ref.add_argument("--qa-report", default=None, help="Salva relatório JSON do QA neste caminho.")
 
     args = parser.parse_args()
     if args.command == "concat":
@@ -285,6 +306,13 @@ def main() -> int:
             Path(args.chapters_out).resolve() if args.chapters_out else None,
         )
         print(f"[OK] Vídeo montado: {res['output']} ({res['clips_count']} clipes, {res['duration_sec']} s).")
+        if not args.skip_qa:
+            run_media_qa(
+                Path(res["output"]),
+                expected_format=args.format,
+                target_lufs=-14.0,
+                report_out=Path(args.qa_report).resolve() if args.qa_report else None,
+            )
         return 0
 
     res = reframe_to_vertical(
@@ -295,6 +323,13 @@ def main() -> int:
         focus_x=args.focus_x,
     )
     print(f"[OK] Reframe 9:16 concluído: {res['output']} (crop={res['crop']}).")
+    if not args.skip_qa:
+        run_media_qa(
+            Path(res["output"]),
+            expected_format="9:16",
+            target_lufs=-14.0,
+            report_out=Path(args.qa_report).resolve() if args.qa_report else None,
+        )
     return 0
 
 

@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from common import configure_utf8, find_ffmpeg, load_json, run_cmd, save_json
+from common import build_two_pass_loudnorm_filter, configure_utf8, find_ffmpeg, load_json, run_cmd, save_json
 
 SAMPLE_RATE = 48_000
 
@@ -237,6 +237,7 @@ def mix_project_audio(
 
     ffmpeg = find_ffmpeg()
     if ffmpeg:
+        ln_filter = build_two_pass_loudnorm_filter(pre_path, target_lufs=target_lufs, true_peak=max_tp, lra=9.0)
         run_cmd(
             [
                 ffmpeg,
@@ -244,7 +245,7 @@ def mix_project_audio(
                 "-i",
                 str(pre_path),
                 "-af",
-                f"loudnorm=I={target_lufs}:TP={max_tp}:LRA=9",
+                ln_filter,
                 "-ar",
                 str(SAMPLE_RATE),
                 "-ac",
