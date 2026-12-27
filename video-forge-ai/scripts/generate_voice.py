@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import importlib
 import inspect
 import os
 import re
@@ -23,7 +25,7 @@ import ssl
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from common import configure_utf8, find_ffmpeg, load_project_env, probe_media, run_cmd, save_json
 
@@ -40,12 +42,20 @@ def extract_narration_text(raw: str) -> str:
     return " ".join(lines).strip()
 
 
-def resolve_ca_bundle() -> str | None:
-    """Localiza bundle CA confiável via ambiente ou `certifi` (sem desabilitar TLS)."""
+def resolve_custom_ca_bundle() -> str | None:
+    """Retorna bundle CA explícito do ambiente (`SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE`)."""
     for env_key in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
         val = os.environ.get(env_key)
         if val and Path(val).is_file():
             return val
+    return None
+
+
+def resolve_ca_bundle() -> str | None:
+    """Localiza bundle CA confiável via ambiente ou `certifi` (sem desabilitar TLS)."""
+    custom = resolve_custom_ca_bundle()
+    if custom:
+        return custom
     try:
         import certifi  # type: ignore
 
@@ -55,6 +65,38 @@ def resolve_ca_bundle() -> str | None:
     except Exception:
         pass
     return None
+
+
+def resolve_https_proxy() -> str | None:
+    """Lê proxy HTTP(S) do ambiente (`HTTPS_PROXY`/`https_proxy`/`ALL_PROXY`/`all_proxy`)."""
+    for env_key in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        val = (os.environ.get(env_key) or "").strip()
+        if val:
+            return val
+    return None
+
+
+@contextlib.contextmanager
+def _scoped_edge_ssl_ctx(edge_tts_mod: Any, ssl_ctx: ssl.SSLContext | None) -> Iterator[bool]:
+    """Aplica `ssl_ctx` em `edge_tts.communicate.SSL_CTX` de forma escopada e restaura ao sair."""
+    if ssl_ctx is None:
+        yield False
+        return
+    comm_mod = getattr(edge_tts_mod, "communicate", None)
+    if comm_mod is None:
+        try:
+            comm_mod = importlib.import_module("edge_tts.communicate")
+        except Exception:
+            comm_mod = None
+    if comm_mod is None or not hasattr(comm_mod, "SSL_CTX"):
+        yield False
+        return
+    orig_ctx = comm_mod.SSL_CTX
+    comm_mod.SSL_CTX = ssl_ctx
+    try:
+        yield True
+    finally:
+        comm_mod.SSL_CTX = orig_ctx
 
 
 def build_ssl_context(*, insecure_ssl: bool = False) -> ssl.SSLContext:
@@ -152,9 +194,9 @@ async def synthesize_edge_tts(
 ) -> list[dict[str, float | str]]:
     import edge_tts  # type: ignore
 
-    ca_bundle = resolve_ca_bundle()
-    if ca_bundle and not insecure_ssl:
-        os.environ.setdefault("SSL_CERT_FILE", ca_bundle)
+    custom_ca = resolve_custom_ca_bundle()
+    if custom_ca and not insecure_ssl:
+        os.environ.setdefault("SSL_CERT_FILE", custom_ca)
 
     init_kwargs: dict[str, Any] = {
         "text": text,
@@ -163,25 +205,43 @@ async def synthesize_edge_tts(
         "pitch": pitch,
         "boundary": "WordBoundary",
     }
-    connector = None
-    ssl_ctx = build_ssl_context(insecure_ssl=insecure_ssl)
     sig_params = inspect.signature(edge_tts.Communicate.__init__).parameters
-    if insecure_ssl and "connector" in sig_params:
-        try:
-            import aiohttp  # type: ignore
+    proxy_url = resolve_https_proxy()
+    if proxy_url and "proxy" in sig_params:
+        init_kwargs["proxy"] = proxy_url
 
-            connector = aiohttp.TCPConnector(ssl=ssl_ctx)
-            init_kwargs["connector"] = connector
-        except ImportError:
-            pass
-    elif insecure_ssl:
-        # Patch escopado apenas para esta execução opt-in quando edge-tts não aceita connector
+    # Somente cria/aplica SSLContext customizado quando há CA explícita no ambiente ou --insecure-ssl
+    override_ssl_ctx: ssl.SSLContext | None = None
+    if insecure_ssl or custom_ca:
+        override_ssl_ctx = build_ssl_context(insecure_ssl=insecure_ssl)
+
+    with _scoped_edge_ssl_ctx(edge_tts, override_ssl_ctx) as patched_ctx:
+        if patched_ctx or not insecure_ssl:
+            return await _run_edge_stream(edge_tts, init_kwargs, mp3_path)
+
+        # Fallback apenas para versões antigas do edge-tts sem SSL_CTX + --insecure-ssl explícito
+        assert override_ssl_ctx is not None
+        connector = None
+        if "connector" in sig_params:
+            try:
+                import aiohttp  # type: ignore
+
+                connector = aiohttp.TCPConnector(ssl=override_ssl_ctx)
+                init_kwargs["connector"] = connector
+            except ImportError:
+                pass
+            try:
+                return await _run_edge_stream(edge_tts, init_kwargs, mp3_path)
+            finally:
+                if connector is not None:
+                    await connector.close()
+
         import aiohttp  # type: ignore
 
         orig_session = aiohttp.ClientSession
 
         def _insecure_session(*args: Any, **kwargs: Any) -> Any:
-            kwargs.setdefault("connector", aiohttp.TCPConnector(ssl=ssl_ctx))
+            kwargs.setdefault("connector", aiohttp.TCPConnector(ssl=override_ssl_ctx))
             return orig_session(*args, **kwargs)
 
         aiohttp.ClientSession = _insecure_session  # type: ignore[assignment]
@@ -189,12 +249,6 @@ async def synthesize_edge_tts(
             return await _run_edge_stream(edge_tts, init_kwargs, mp3_path)
         finally:
             aiohttp.ClientSession = orig_session  # type: ignore[assignment]
-
-    try:
-        return await _run_edge_stream(edge_tts, init_kwargs, mp3_path)
-    finally:
-        if connector is not None:
-            await connector.close()
 
 
 async def _run_edge_stream(

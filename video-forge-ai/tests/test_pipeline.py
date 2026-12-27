@@ -1240,6 +1240,96 @@ class TestSchemaAndVoiceV26(unittest.TestCase):
                 res = build_audio.mix_project_audio(voice_wav, out_dir, duration_sec=dur)
                 self.assertAlmostEqual(res["duration_sec"], dur, places=3)
 
+    def test_synthesize_edge_tts_proxy_and_scoped_ssl_ctx(self) -> None:
+        import asyncio
+        import os
+        import ssl
+        import types
+        from unittest import mock
+
+        import generate_voice
+
+        orig_ctx = object()
+        seen: dict[str, object] = {}
+
+        fake_comm = types.SimpleNamespace(SSL_CTX=orig_ctx)
+
+        class FakeCommunicate:
+            def __init__(
+                self,
+                text: str,
+                voice: str,
+                rate: str = "+0%",
+                pitch: str = "+0Hz",
+                boundary: str = "WordBoundary",
+                proxy: str | None = None,
+            ) -> None:
+                seen["proxy"] = proxy
+                seen["ctx_during_init"] = fake_comm.SSL_CTX
+
+            async def stream(self):
+                seen["ctx_during_stream"] = fake_comm.SSL_CTX
+                yield {"type": "audio", "data": b"ID3"}
+
+        fake_edge = types.SimpleNamespace(Communicate=FakeCommunicate, communicate=fake_comm)
+        ca_ctx = ssl.create_default_context()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            ca_file = tmp / "proxy-ca.pem"
+            ca_file.write_text("dummy", encoding="utf-8")
+            mp3 = tmp / "voz.mp3"
+
+            # Com proxy + CA customizada: passa proxy e troca SSL_CTX de forma escopada
+            env = {
+                "https_proxy": "http://proxy.internal:3128",
+                "SSL_CERT_FILE": str(ca_file),
+            }
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.dict(sys.modules, {"edge_tts": fake_edge}):
+                    with mock.patch.object(generate_voice, "build_ssl_context", return_value=ca_ctx):
+                        asyncio.run(
+                            generate_voice.synthesize_edge_tts(
+                                "Olá", mp3, voice="pt-BR-AntonioNeural", rate="+0%", pitch="+0Hz"
+                            )
+                        )
+            self.assertEqual(seen["proxy"], "http://proxy.internal:3128")
+            self.assertIs(seen["ctx_during_init"], ca_ctx)
+            self.assertIs(seen["ctx_during_stream"], ca_ctx)
+            self.assertIs(fake_comm.SSL_CTX, orig_ctx)
+
+            # Sem proxy e sem CA customizada: comportamento padrão intacto
+            seen.clear()
+            with mock.patch.dict(os.environ, {}, clear=True):
+                with mock.patch.dict(sys.modules, {"edge_tts": fake_edge}):
+                    asyncio.run(
+                        generate_voice.synthesize_edge_tts(
+                            "Olá", mp3, voice="pt-BR-AntonioNeural", rate="+0%", pitch="+0Hz"
+                        )
+                    )
+            self.assertIsNone(seen["proxy"])
+            self.assertIs(seen["ctx_during_stream"], orig_ctx)
+            self.assertIs(fake_comm.SSL_CTX, orig_ctx)
+
+            # Restaura SSL_CTX mesmo se stream() levantar exceção
+            class BrokenCommunicate(FakeCommunicate):
+                async def stream(self):
+                    raise RuntimeError("boom")
+                    yield  # pragma: no cover
+
+            fake_edge_err = types.SimpleNamespace(Communicate=BrokenCommunicate, communicate=fake_comm)
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.dict(sys.modules, {"edge_tts": fake_edge_err}):
+                    with mock.patch.object(generate_voice, "build_ssl_context", return_value=ca_ctx):
+                        with self.assertRaises(RuntimeError):
+                            asyncio.run(
+                                generate_voice.synthesize_edge_tts(
+                                    "Olá", mp3, voice="pt-BR-AntonioNeural", rate="+0%", pitch="+0Hz"
+                                )
+                            )
+            self.assertIs(fake_comm.SSL_CTX, orig_ctx)
+            self.assertFalse(mp3.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
