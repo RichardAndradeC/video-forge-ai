@@ -1,0 +1,1148 @@
+#!/usr/bin/env python3
+"""Orquestrador modular de Minidrama (aditivo, sem alterar os fluxos existentes).
+
+Subcomandos:
+- `export`: lê `minidrama_script.json` (+ `character_bible.json` opcional), exporta
+  `prompts_clipes.json` / `prompts_clipes.md` (imagem + movimento + atuação + fala)
+  e cria o checklist persistente `minidrama_manifest.json`.
+- `ingest`: recebe clipes gerados por qualquer provedor (local, grátis ou externo),
+  inspeciona codec/duração/proporção, extrai último frame limpo para `chain_last_frame`
+  e atualiza o manifesto de forma incremental (via SHA-256).
+- `lipsync`: adaptador plugável e opcional (desligado por padrão) para motores locais
+  (Wav2Lip, MuseTalk, LatentSync ou comando CLI customizado sem shell=True).
+- `assemble`: reconcilia durações (trim / tpad), monta o vídeo `BT.709/tv`, acopla o
+  áudio existente em `-14 LUFS` (2 passadas com pad antes/corte depois), opcionalmente
+  queima legendas `.ass` em até 2 linhas e executa o Portão 5 (`qa_check.py`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from ass_captions import build_ass_karaoke, parse_srt
+from common import (
+    REPO_ROOT,
+    build_ass_filter,
+    build_two_pass_loudnorm_filter,
+    classify_aspect_ratio,
+    configure_utf8,
+    find_ffmpeg,
+    load_json,
+    load_project_env,
+    probe_media,
+    run_cmd,
+    save_json,
+    validate_against_schema,
+)
+from qa_check import run_media_qa
+
+SUPPORTED_VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".webm")
+SUPPORTED_AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".flac", ".ogg")
+
+DEFAULT_NEGATIVE_PROMPT = (
+    "blurry, distorted face, extra fingers, deformed hands, warped text, watermark, "
+    "subtitle burned in, sudden costume change, inconsistent lighting, low resolution"
+)
+
+LOCAL_LIPSYNC_ENV_VARS = {
+    "wav2lip": "WAV2LIP_CMD",
+    "musetalk": "MUSETALK_CMD",
+    "latentsync": "LATENTSYNC_CMD",
+}
+
+
+def compute_sha256(path: Path, chunk_size: int = 1024 * 1024) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(chunk_size)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def default_dimensions(fmt: str, width: int | None = None, height: int | None = None) -> tuple[int, int]:
+    if width and height:
+        return int(width), int(height)
+    if fmt == "16:9":
+        return 1920, 1080
+    return 1080, 1920
+
+
+def resolve_bible_path(
+    script_path: Path,
+    script_data: dict[str, Any],
+    explicit_bible: Path | None = None,
+) -> Path | None:
+    if explicit_bible is not None:
+        return explicit_bible.resolve()
+    ref = script_data.get("character_bible_ref")
+    if not ref:
+        return None
+    for candidate in (script_path.parent / str(ref), REPO_ROOT / str(ref)):
+        if candidate.is_file():
+            return candidate.resolve()
+    return None
+
+
+def _build_scene_prompt_entry(
+    script: dict[str, Any],
+    scene: dict[str, Any],
+    bible: dict[str, Any] | None,
+    *,
+    width: int,
+    height: int,
+    prev_scene_id: str | None,
+) -> dict[str, Any]:
+    char_map: dict[str, dict[str, Any]] = {}
+    loc_map: dict[str, dict[str, Any]] = {}
+    if bible:
+        for ch in bible.get("characters", []):
+            char_map[str(ch["id"])] = ch
+        for loc in bible.get("locations", []):
+            loc_map[str(loc["id"])] = loc
+
+    scene_id = str(scene["scene_id"])
+    location_id = str(scene["location_id"])
+    continuity = str(scene["continuity_mode"])
+    ref_frame = f"frames/{prev_scene_id}_last_clean.png" if (continuity == "chain_last_frame" and prev_scene_id) else None
+
+    dialogue_raw = scene.get("dialogue", []) or []
+    present_ids: list[str] = []
+    dialogue_entries: list[dict[str, Any]] = []
+    for line in dialogue_raw:
+        cid = str(line["character_id"])
+        if cid not in present_ids:
+            present_ids.append(cid)
+        ch_info = char_map.get(cid, {})
+        dialogue_entries.append(
+            {
+                "character_id": cid,
+                "character_name": ch_info.get("name", cid),
+                "line": line["line"],
+                "emotion": line["emotion"],
+                "subtext": line["subtext"],
+                "pause_after_sec": float(line.get("pause_after_sec", 0.0)),
+                "voice_profile": ch_info.get("voice_profile"),
+            }
+        )
+
+    image_parts: list[str] = []
+    if bible:
+        if bible.get("visual_style"):
+            image_parts.append(str(bible["visual_style"]))
+        if bible.get("era_and_setting"):
+            image_parts.append(f"Setting: {bible['era_and_setting']}")
+        if bible.get("camera_and_lens"):
+            image_parts.append(f"Camera/Lens: {bible['camera_and_lens']}")
+        loc_info = loc_map.get(location_id)
+        if loc_info:
+            image_parts.append(f"Location ({loc_info['name']}): {loc_info['description']}. Lighting: {loc_info['lighting']}")
+        elif bible.get("lighting_baseline"):
+            image_parts.append(f"Lighting: {bible['lighting_baseline']}")
+        for cid in present_ids:
+            ch_info = char_map.get(cid)
+            if ch_info:
+                extras = f" {ch_info['hair_and_features']}" if ch_info.get("hair_and_features") else ""
+                image_parts.append(
+                    f"Character {ch_info['name']} ({ch_info['age_range']}): "
+                    f"{ch_info['appearance']}{extras}. Wardrobe: {ch_info['wardrobe']}"
+                )
+
+    if scene.get("visual_prompt"):
+        image_parts.append(str(scene["visual_prompt"]))
+    if ref_frame:
+        image_parts.append(
+            f"Start EXACTLY from reference first frame '{ref_frame}' preserving wardrobe, lighting, face identity and props."
+        )
+
+    motion_parts = [
+        f"Camera: {scene['camera_direction']}",
+        f"Acting & blocking: {scene['acting_notes']}",
+    ]
+    if dialogue_entries:
+        spoken = " | ".join(
+            f"{d['character_name']} ({d['emotion']}): \"{d['line']}\"" for d in dialogue_entries
+        )
+        motion_parts.append(f"Dialogue pacing & lip movement cues: {spoken}")
+
+    return {
+        "scene_id": scene_id,
+        "location_id": location_id,
+        "duration_sec": float(scene["duration_sec"]),
+        "continuity_mode": continuity,
+        "audio_transition": scene.get("audio_transition", "hard"),
+        "reference_frame_path": ref_frame,
+        "expected_filename": f"{scene_id}.mp4",
+        "recommended_resolution": f"{width}x{height}",
+        "has_dialogue": bool(dialogue_entries),
+        "characters_in_scene": present_ids,
+        "image_prompt": ". ".join(p.strip().rstrip(".") for p in image_parts if p and str(p).strip()) + ".",
+        "motion_prompt": ". ".join(p.strip().rstrip(".") for p in motion_parts if p and str(p).strip()) + ".",
+        "negative_prompt": DEFAULT_NEGATIVE_PROMPT,
+        "dialogue": dialogue_entries,
+        "sfx_cues": scene.get("sfx_cues", []),
+    }
+
+
+def export_prompt_pack(
+    script_path: Path,
+    out_dir: Path,
+    *,
+    bible_path: Path | None = None,
+    width: int | None = None,
+    height: int | None = None,
+    fps: int = 24,
+    target_lufs: float = -14.0,
+) -> dict[str, Any]:
+    script_path = script_path.resolve()
+    script_data = load_json(script_path)
+    script_errors = validate_against_schema(script_data, "minidrama_script.schema.json")
+    if script_errors:
+        raise ValueError(f"Roteiro de minidrama inválido: {script_errors}")
+
+    resolved_bible = resolve_bible_path(script_path, script_data, bible_path)
+    bible_data: dict[str, Any] | None = None
+    if resolved_bible is not None:
+        bible_data = load_json(resolved_bible)
+        bible_errors = validate_against_schema(bible_data, "character_bible.schema.json")
+        if bible_errors:
+            raise ValueError(f"Bíblia de continuidade inválida: {bible_errors}")
+
+    fmt = str(script_data["format"])
+    w, h = default_dimensions(fmt, width, height)
+    out_dir = out_dir.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "clips").mkdir(exist_ok=True)
+    (out_dir / "frames").mkdir(exist_ok=True)
+
+    prompts: list[dict[str, Any]] = []
+    manifest_scenes: list[dict[str, Any]] = []
+    prev_scene_id: str | None = None
+    for scene in script_data["scenes"]:
+        entry = _build_scene_prompt_entry(
+            script_data,
+            scene,
+            bible_data,
+            width=w,
+            height=h,
+            prev_scene_id=prev_scene_id,
+        )
+        prompts.append(entry)
+        manifest_scenes.append(
+            {
+                "scene_id": entry["scene_id"],
+                "location_id": entry["location_id"],
+                "expected_filename": entry["expected_filename"],
+                "target_duration_sec": entry["duration_sec"],
+                "continuity_mode": entry["continuity_mode"],
+                "audio_transition": entry["audio_transition"],
+                "reference_frame_path": entry["reference_frame_path"],
+                "has_dialogue": entry["has_dialogue"],
+                "status": "pending",
+                "clip_path": None,
+                "clip_sha256": None,
+                "measured_width": None,
+                "measured_height": None,
+                "measured_duration_sec": None,
+                "last_clean_frame_path": None,
+                "frame_extractor": None,
+                "scene_audio_path": None,
+                "warnings": [],
+                "lip_sync": {
+                    "status": "pending" if entry["has_dialogue"] else "skipped",
+                    "applied": False,
+                    "engine": None,
+                    "output_path": None,
+                    "reason": None if entry["has_dialogue"] else "sem_dialogo",
+                },
+            }
+        )
+        prev_scene_id = entry["scene_id"]
+
+    pack = {
+        "schema_version": "1.0.0",
+        "title": script_data["title"],
+        "episode": int(script_data["episode"]),
+        "format": fmt,
+        "resolution": f"{w}x{h}",
+        "fps": int(fps),
+        "target_duration_sec": float(script_data["target_duration_sec"]),
+        "arc": script_data["arc"],
+        "character_bible_path": str(resolved_bible) if resolved_bible else None,
+        "scene_count": len(prompts),
+        "scenes": prompts,
+    }
+    prompts_json_path = out_dir / "prompts_clipes.json"
+    prompts_md_path = out_dir / "prompts_clipes.md"
+    manifest_path = out_dir / "minidrama_manifest.json"
+
+    manifest = {
+        "schema_version": "1.0.0",
+        "title": script_data["title"],
+        "episode": int(script_data["episode"]),
+        "format": fmt,
+        "width": w,
+        "height": h,
+        "fps": int(fps),
+        "target_lufs": float(target_lufs),
+        "script_path": str(script_path),
+        "character_bible_path": str(resolved_bible) if resolved_bible else None,
+        "prompts_json_path": str(prompts_json_path),
+        "scenes": manifest_scenes,
+    }
+    manifest_errors = validate_against_schema(manifest, "minidrama_manifest.schema.json")
+    if manifest_errors:
+        raise ValueError(f"Manifesto gerado inválido: {manifest_errors}")
+
+    save_json(prompts_json_path, pack)
+    prompts_md_path.write_text(render_prompts_markdown(pack), encoding="utf-8")
+    save_json(manifest_path, manifest)
+    return {
+        "prompts_json": str(prompts_json_path),
+        "prompts_md": str(prompts_md_path),
+        "manifest": str(manifest_path),
+        "scene_count": len(prompts),
+    }
+
+
+def render_prompts_markdown(pack: dict[str, Any]) -> str:
+    lines = [
+        f"# Pacote de Prompts — {pack['title']} (Ep. {pack['episode']})",
+        "",
+        f"- **Formato:** `{pack['format']}` ({pack['resolution']} · {pack['fps']} fps) | **Cenas:** {pack['scene_count']}",
+        f"- **Duração alvo:** {pack['target_duration_sec']}s",
+        "- **Como usar:** gere cada clipe no provedor da sua escolha (local, grátis ou externo) e salve em `clips/<expected_filename>` antes de rodar `ingest`.",
+        "",
+        "## Cenas",
+        "",
+    ]
+    for sc in pack["scenes"]:
+        lines.extend(
+            [
+                f"### {sc['scene_id']} · `{sc['duration_sec']}s` · `{sc['continuity_mode']}`",
+                f"- **Arquivo esperado:** `clips/{sc['expected_filename']}`",
+            ]
+        )
+        if sc.get("reference_frame_path"):
+            lines.append(f"- **Frame inicial obrigatório (continuidade):** `{sc['reference_frame_path']}`")
+        lines.extend(
+            [
+                f"- **Prompt de imagem (primeiro frame):** {sc['image_prompt']}",
+                f"- **Prompt de movimento e atuação:** {sc['motion_prompt']}",
+                f"- **Prompt negativo:** {sc['negative_prompt']}",
+            ]
+        )
+        if sc["dialogue"]:
+            lines.append("- **Falas:**")
+            for d in sc["dialogue"]:
+                lines.append(
+                    f"  - **{d['character_name']}** ({d['emotion']} | subtexto: _{d['subtext']}_): \"{d['line']}\""
+                )
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _find_clip_for_scene(clips_dir: Path, scene: dict[str, Any]) -> Path | None:
+    expected = clips_dir / str(scene["expected_filename"])
+    if expected.is_file():
+        return expected
+    scene_id = str(scene["scene_id"])
+    for ext in SUPPORTED_VIDEO_EXTS:
+        cand = clips_dir / f"{scene_id}{ext}"
+        if cand.is_file():
+            return cand
+    existing = scene.get("clip_path")
+    if existing and Path(existing).is_file():
+        return Path(existing).resolve()
+    return None
+
+
+def _extract_reference_frame(video_path: Path, output_png: Path) -> tuple[bool, str]:
+    """Extrai último frame limpo (rejeita fade-out quando Pillow/NumPy estão disponíveis)."""
+    output_png.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from extract_last_frame import extract_last_clean_frame
+
+        extract_last_clean_frame(video_path, output_png)
+        if output_png.is_file() and output_png.stat().st_size > 0:
+            return True, "extract_last_frame"
+    except ImportError:
+        pass
+    except Exception as exc:
+        print(f"[AVISO] extract_last_frame falhou em {video_path.name} ({exc}); tentando fallback FFmpeg.", file=sys.stderr)
+
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        return False, "unavailable"
+    try:
+        run_cmd(
+            [
+                ffmpeg,
+                "-y",
+                "-sseof",
+                "-0.15",
+                "-i",
+                str(video_path),
+                "-frames:v",
+                "1",
+                str(output_png),
+            ],
+            check=True,
+        )
+        if output_png.is_file() and output_png.stat().st_size > 0:
+            return True, "ffmpeg_fallback"
+    except Exception as exc:
+        print(f"[AVISO] Fallback FFmpeg de frame falhou em {video_path.name}: {exc}", file=sys.stderr)
+    return False, "failed"
+
+
+def ingest_clips(
+    manifest_path: Path,
+    *,
+    clips_dir: Path | None = None,
+    duration_tolerance_sec: float = 1.5,
+    extract_frames: bool = True,
+) -> dict[str, Any]:
+    manifest_path = manifest_path.resolve()
+    manifest = load_json(manifest_path)
+    errors = validate_against_schema(manifest, "minidrama_manifest.schema.json")
+    if errors:
+        raise ValueError(f"Manifesto inválido: {errors}")
+
+    base_dir = manifest_path.parent
+    cdir = clips_dir.resolve() if clips_dir else (base_dir / "clips")
+    frames_dir = base_dir / "frames"
+    expected_fmt = str(manifest["format"])
+    scenes: list[dict[str, Any]] = manifest["scenes"]
+
+    summary = {"ready": 0, "pending": 0, "duration_mismatch": 0, "invalid": 0, "skipped_unchanged": 0}
+    for idx, scene in enumerate(scenes):
+        found = _find_clip_for_scene(cdir, scene)
+        if found is None:
+            scene["status"] = "pending"
+            scene["clip_path"] = None
+            scene["clip_sha256"] = None
+            scene["warnings"] = [f"Clipe ausente: esperado {cdir / scene['expected_filename']}"]
+            summary["pending"] += 1
+            continue
+
+        sha = compute_sha256(found)
+        unchanged = (
+            scene.get("clip_sha256") == sha
+            and scene.get("clip_path") == str(found)
+            and scene.get("status") in {"ready", "duration_mismatch"}
+        )
+        if unchanged:
+            summary["skipped_unchanged"] += 1
+        else:
+            scene["clip_path"] = str(found)
+            scene["clip_sha256"] = sha
+            warnings: list[str] = []
+            try:
+                meta = probe_media(found)
+            except Exception as exc:
+                scene["status"] = "invalid"
+                scene["warnings"] = [f"Clipe corrompido ou ilegível: {exc}"]
+                summary["invalid"] += 1
+                continue
+
+            mw = int(meta.get("width") or 0)
+            mh = int(meta.get("height") or 0)
+            mdur = float(meta.get("duration_sec") or 0.0)
+            if mw <= 0 or mh <= 0 or mdur <= 0:
+                scene["status"] = "invalid"
+                scene["warnings"] = ["Clipe sem stream de vídeo válido ou duração zerada."]
+                summary["invalid"] += 1
+                continue
+
+            scene["measured_width"] = mw
+            scene["measured_height"] = mh
+            scene["measured_duration_sec"] = round(mdur, 3)
+
+            measured_fmt = classify_aspect_ratio(mw, mh)
+            if expected_fmt in {"9:16", "16:9"} and measured_fmt != expected_fmt:
+                warnings.append(f"Proporção {measured_fmt} ({mw}x{mh}) difere do esperado {expected_fmt}; será aplicado crop central.")
+
+            target_dur = float(scene["target_duration_sec"])
+            diff = mdur - target_dur
+            if abs(diff) > duration_tolerance_sec:
+                scene["status"] = "duration_mismatch"
+                kind = "mais longo" if diff > 0 else "mais curto"
+                warnings.append(f"Clipe {kind} ({mdur:.2f}s vs alvo {target_dur:.2f}s; tolerância {duration_tolerance_sec:.2f}s).")
+            else:
+                scene["status"] = "ready"
+            scene["warnings"] = warnings
+            # Invalida lip-sync anterior quando o clipe foi trocado
+            if scene.get("has_dialogue"):
+                scene["lip_sync"] = {
+                    "status": "pending",
+                    "applied": False,
+                    "engine": None,
+                    "output_path": None,
+                    "reason": None,
+                }
+
+        next_needs_chain = idx + 1 < len(scenes) and scenes[idx + 1].get("continuity_mode") == "chain_last_frame"
+        if extract_frames and next_needs_chain and scene.get("status") in {"ready", "duration_mismatch"}:
+            out_frame = frames_dir / f"{scene['scene_id']}_last_clean.png"
+            if not unchanged or not out_frame.is_file():
+                ok, method = _extract_reference_frame(found, out_frame)
+                if ok:
+                    scene["last_clean_frame_path"] = str(out_frame)
+                    scene["frame_extractor"] = method
+                    scenes[idx + 1]["reference_frame_path"] = str(out_frame)
+                else:
+                    scene["warnings"].append("Falha ao extrair último frame limpo para scene chaining.")
+                    scene["frame_extractor"] = method
+
+        summary[scene["status"]] = summary.get(scene["status"], 0) + 1
+
+    save_json(manifest_path, manifest)
+    return {"manifest": str(manifest_path), "summary": summary}
+
+
+def build_lipsync_command(template: str, video_path: Path, audio_path: Path, out_path: Path) -> list[str]:
+    """Monta lista argv segura (sem shell=True) substituindo {video}, {audio} e {out}."""
+    tokens = shlex.split(template)
+    if not tokens:
+        raise ValueError("Template de comando de lip-sync vazio.")
+    mapping = {
+        "{video}": str(video_path),
+        "{audio}": str(audio_path),
+        "{out}": str(out_path),
+    }
+    argv: list[str] = []
+    for tok in tokens:
+        replaced = tok
+        for key, val in mapping.items():
+            replaced = replaced.replace(key, val)
+        argv.append(replaced)
+    return argv
+
+
+def _resolve_lipsync_template(engine: str, custom_cmd: str | None) -> tuple[str | None, str | None]:
+    if engine == "off":
+        return None, None
+    if engine == "custom":
+        if not custom_cmd:
+            return None, "custom_cmd_ausente"
+        return "custom", custom_cmd
+    if engine in LOCAL_LIPSYNC_ENV_VARS:
+        cmd = os.environ.get(LOCAL_LIPSYNC_ENV_VARS[engine])
+        if cmd:
+            return engine, cmd
+        return None, f"env_{LOCAL_LIPSYNC_ENV_VARS[engine]}_nao_configurada"
+    # auto: procura qualquer motor local configurado no ambiente
+    for name, env_key in LOCAL_LIPSYNC_ENV_VARS.items():
+        cmd = os.environ.get(env_key)
+        if cmd:
+            return name, cmd
+    return None, "nenhum_motor_local_configurado"
+
+
+def _find_scene_audio(audio_dir: Path | None, scene_id: str) -> Path | None:
+    if not audio_dir:
+        return None
+    for ext in SUPPORTED_AUDIO_EXTS:
+        cand = audio_dir / f"{scene_id}{ext}"
+        if cand.is_file():
+            return cand.resolve()
+    return None
+
+
+def _slice_master_audio(master_audio: Path, start_sec: float, dur_sec: float, out_wav: Path) -> None:
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg não encontrado.")
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    run_cmd(
+        [
+            ffmpeg,
+            "-y",
+            "-ss",
+            f"{max(0.0, start_sec):.3f}",
+            "-t",
+            f"{max(0.1, dur_sec):.3f}",
+            "-i",
+            str(master_audio),
+            "-ar",
+            "48000",
+            "-ac",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+            str(out_wav),
+        ],
+        check=True,
+    )
+
+
+def apply_lipsync_batch(
+    manifest_path: Path,
+    *,
+    engine: str = "off",
+    custom_cmd: str | None = None,
+    scene_audio_dir: Path | None = None,
+    master_audio: Path | None = None,
+) -> dict[str, Any]:
+    manifest_path = manifest_path.resolve()
+    manifest = load_json(manifest_path)
+    base_dir = manifest_path.parent
+    ls_dir = base_dir / "clips_lipsync"
+    ls_audio_dir = base_dir / "lipsync_audio"
+
+    resolved_engine, template = _resolve_lipsync_template(engine, custom_cmd)
+    counts = {"applied": 0, "skipped": 0, "failed_fallback": 0}
+    cursor_sec = 0.0
+    for scene in manifest["scenes"]:
+        dur = float(scene["target_duration_sec"])
+        clip_raw = scene.get("clip_path")
+        if not scene.get("has_dialogue"):
+            scene["lip_sync"] = {"status": "skipped", "applied": False, "engine": engine, "output_path": None, "reason": "sem_dialogo"}
+            counts["skipped"] += 1
+            cursor_sec += dur
+            continue
+        if not clip_raw or not Path(clip_raw).is_file():
+            scene["lip_sync"] = {"status": "skipped", "applied": False, "engine": engine, "output_path": None, "reason": "clipe_ausente"}
+            counts["skipped"] += 1
+            cursor_sec += dur
+            continue
+        if engine == "off" or not template or not resolved_engine:
+            reason = "desligado_por_padrao" if engine == "off" else (template or "motor_indisponivel")
+            scene["lip_sync"] = {"status": "skipped", "applied": False, "engine": resolved_engine or engine, "output_path": None, "reason": reason}
+            counts["skipped"] += 1
+            cursor_sec += dur
+            continue
+
+        sc_audio = _find_scene_audio(scene_audio_dir.resolve() if scene_audio_dir else None, str(scene["scene_id"]))
+        if sc_audio is None and scene.get("scene_audio_path") and Path(scene["scene_audio_path"]).is_file():
+            sc_audio = Path(scene["scene_audio_path"]).resolve()
+        if sc_audio is None and master_audio and master_audio.is_file():
+            sc_audio = ls_audio_dir / f"{scene['scene_id']}.wav"
+            _slice_master_audio(master_audio.resolve(), cursor_sec, dur, sc_audio)
+        if sc_audio is None:
+            scene["lip_sync"] = {"status": "skipped", "applied": False, "engine": resolved_engine, "output_path": None, "reason": "audio_cena_ausente"}
+            counts["skipped"] += 1
+            cursor_sec += dur
+            continue
+
+        ls_dir.mkdir(parents=True, exist_ok=True)
+        out_clip = ls_dir / f"{scene['scene_id']}_lipsync.mp4"
+        try:
+            argv = build_lipsync_command(template, Path(clip_raw).resolve(), sc_audio, out_clip)
+            proc = subprocess.run(argv, capture_output=True, text=True, check=False)
+            if proc.returncode != 0 or not out_clip.is_file() or out_clip.stat().st_size == 0:
+                out_clip.unlink(missing_ok=True)
+                err_txt = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+                raise RuntimeError(err_txt[:240])
+            scene["scene_audio_path"] = str(sc_audio)
+            scene["lip_sync"] = {
+                "status": "applied",
+                "applied": True,
+                "engine": resolved_engine,
+                "output_path": str(out_clip),
+                "reason": None,
+            }
+            counts["applied"] += 1
+        except Exception as exc:
+            scene["lip_sync"] = {
+                "status": "failed_fallback",
+                "applied": False,
+                "engine": resolved_engine,
+                "output_path": None,
+                "reason": str(exc),
+            }
+            counts["failed_fallback"] += 1
+        cursor_sec += dur
+
+    save_json(manifest_path, manifest)
+    return {"manifest": str(manifest_path), "engine": resolved_engine or engine, "summary": counts}
+
+
+def _plan_scene_reconciliation(
+    scenes: list[dict[str, Any]],
+    *,
+    master_audio_dur: float | None,
+    scene_audio_dir: Path | None,
+    max_hold_sec: float,
+) -> list[dict[str, Any]]:
+    raw_targets: list[float] = []
+    sc_audio_paths: list[Path | None] = []
+    for sc in scenes:
+        aud = _find_scene_audio(scene_audio_dir, str(sc["scene_id"]))
+        if aud is None and sc.get("scene_audio_path") and Path(sc["scene_audio_path"]).is_file():
+            aud = Path(sc["scene_audio_path"]).resolve()
+        sc_audio_paths.append(aud)
+        if aud is not None:
+            raw_targets.append(max(0.5, float(probe_media(aud).get("duration_sec") or sc["target_duration_sec"])))
+        else:
+            raw_targets.append(max(0.5, float(sc["target_duration_sec"])))
+
+    # Quando há áudio mestre único, distribui proporcionalmente para nunca cortar o diálogo
+    if master_audio_dur and master_audio_dur > 0 and all(a is None for a in sc_audio_paths):
+        total_raw = sum(raw_targets) or 1.0
+        scale = master_audio_dur / total_raw
+        targets = [round(t * scale, 3) for t in raw_targets]
+        drift = round(master_audio_dur - sum(targets), 3)
+        targets[-1] = round(max(0.5, targets[-1] + drift), 3)
+    else:
+        targets = [round(t, 3) for t in raw_targets]
+
+    plan: list[dict[str, Any]] = []
+    for sc, target_dur, aud in zip(scenes, targets, sc_audio_paths):
+        ls_info = sc.get("lip_sync") or {}
+        selected_clip = (
+            ls_info["output_path"]
+            if (ls_info.get("applied") and ls_info.get("output_path") and Path(ls_info["output_path"]).is_file())
+            else sc.get("clip_path")
+        )
+        measured = float(sc.get("measured_duration_sec") or 0.0)
+        if selected_clip and Path(selected_clip).is_file() and measured <= 0:
+            measured = float(probe_media(Path(selected_clip)).get("duration_sec") or 0.0)
+        delta = round(target_dur - measured, 3)
+        if delta < -0.04:
+            action = "trim"
+        elif delta > 0.04 and delta <= max_hold_sec:
+            action = "hold_last_frame"
+        elif delta > max_hold_sec:
+            action = "hold_last_frame_warn"
+        else:
+            action = "exact"
+        plan.append(
+            {
+                "scene_id": sc["scene_id"],
+                "clip_path": selected_clip,
+                "scene_audio_path": str(aud) if aud else None,
+                "measured_duration_sec": round(measured, 3),
+                "target_duration_sec": target_dur,
+                "delta_sec": delta,
+                "action": action,
+                "lip_sync_applied": bool(ls_info.get("applied")),
+                "audio_transition": sc.get("audio_transition", "hard"),
+                "continuity_mode": sc["continuity_mode"],
+            }
+        )
+    return plan
+
+
+def assemble_episode(
+    manifest_path: Path,
+    out_mp4: Path,
+    *,
+    audio_path: Path | None = None,
+    scene_audio_dir: Path | None = None,
+    words_path: Path | None = None,
+    srt_path: Path | None = None,
+    max_hold_sec: float = 1.5,
+    dry_run: bool = False,
+    allow_partial: bool = False,
+    skip_qa: bool = False,
+) -> dict[str, Any]:
+    manifest_path = manifest_path.resolve()
+    manifest = load_json(manifest_path)
+    errors = validate_against_schema(manifest, "minidrama_manifest.schema.json")
+    if errors:
+        raise ValueError(f"Manifesto inválido: {errors}")
+
+    scenes = manifest["scenes"]
+    missing = [s["scene_id"] for s in scenes if not s.get("clip_path") or not Path(s["clip_path"]).is_file()]
+    if missing and not allow_partial:
+        raise RuntimeError(f"Clipes ausentes para cena(s): {', '.join(missing)}. Rode `ingest` ou passe --allow-partial.")
+    active_scenes = [s for s in scenes if s.get("clip_path") and Path(s["clip_path"]).is_file()]
+    if not active_scenes:
+        raise RuntimeError("Nenhum clipe válido disponível para montagem.")
+
+    master_audio_dur: float | None = None
+    if audio_path is not None:
+        audio_path = audio_path.resolve()
+        if not audio_path.is_file():
+            raise FileNotFoundError(f"Áudio mestre não encontrado: {audio_path}")
+        master_audio_dur = float(probe_media(audio_path).get("duration_sec") or 0.0)
+
+    recon_plan = _plan_scene_reconciliation(
+        active_scenes,
+        master_audio_dur=master_audio_dur,
+        scene_audio_dir=scene_audio_dir.resolve() if scene_audio_dir else None,
+        max_hold_sec=max_hold_sec,
+    )
+    total_dur = round(sum(p["target_duration_sec"] for p in recon_plan), 3)
+    width = int(manifest["width"])
+    height = int(manifest["height"])
+    fps = int(manifest["fps"])
+    target_lufs = float(manifest["target_lufs"])
+
+    result: dict[str, Any] = {
+        "title": manifest["title"],
+        "episode": manifest["episode"],
+        "output": str(out_mp4.resolve()),
+        "width": width,
+        "height": height,
+        "fps": fps,
+        "target_lufs": target_lufs,
+        "total_duration_sec": total_dur,
+        "missing_scenes": missing,
+        "scenes": recon_plan,
+        "dry_run": dry_run,
+    }
+    if dry_run:
+        return result
+
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg não encontrado.")
+
+    base_dir = manifest_path.parent
+    out_mp4 = out_mp4.resolve()
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="vf_minidrama_") as tmpdir:
+        tmp = Path(tmpdir)
+        norm_clips: list[Path] = []
+        scene_plan_clips: list[dict[str, Any]] = []
+        for idx, item in enumerate(recon_plan):
+            src = Path(str(item["clip_path"]))
+            dst = tmp / f"clip_{idx:03d}.mp4"
+            target_dur = float(item["target_duration_sec"])
+            vf_parts = [
+                f"scale={width}:{height}:force_original_aspect_ratio=increase",
+                f"crop={width}:{height}",
+                "setsar=1",
+                f"fps={fps}",
+            ]
+            if item["delta_sec"] > 0.04:
+                vf_parts.append(f"tpad=stop_mode=clone:stop_duration={item['delta_sec'] + 0.15:.3f}")
+            vf_parts.append("format=yuv420p")
+            run_cmd(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-i",
+                    str(src),
+                    "-an",
+                    "-vf",
+                    ",".join(vf_parts),
+                    "-t",
+                    f"{target_dur:.3f}",
+                    "-c:v",
+                    "libx264",
+                    "-profile:v",
+                    "high",
+                    "-preset",
+                    "medium",
+                    "-crf",
+                    "20",
+                    "-color_range",
+                    "tv",
+                    "-color_primaries",
+                    "bt709",
+                    "-color_trc",
+                    "bt709",
+                    "-colorspace",
+                    "bt709",
+                    str(dst),
+                ],
+                check=True,
+            )
+            norm_clips.append(dst)
+            scene_plan_clips.append(
+                {
+                    "id": item["scene_id"],
+                    "path": str(src),
+                    "chapter_title": None,
+                    "duration_sec": target_dur,
+                    "continuity_mode": item["continuity_mode"],
+                    "first_frame_source": None,
+                }
+            )
+
+        concat_list = tmp / "concat.txt"
+        concat_lines = [f"file '{p.as_posix().replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in norm_clips]
+        concat_list.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
+        video_only = tmp / "video_concat.mp4"
+        run_cmd(
+            [
+                ffmpeg,
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(concat_list),
+                "-c",
+                "copy",
+                str(video_only),
+            ],
+            check=True,
+        )
+
+        # Prepara áudio (mestre único, concat por cena ou trilha silenciosa de fallback)
+        mix_source: Path | None = None
+        if audio_path is not None:
+            mix_source = audio_path
+        elif any(item["scene_audio_path"] for item in recon_plan):
+            aud_parts: list[Path] = []
+            for idx, item in enumerate(recon_plan):
+                a_dst = tmp / f"aud_{idx:03d}.wav"
+                td = float(item["target_duration_sec"])
+                if item["scene_audio_path"] and Path(item["scene_audio_path"]).is_file():
+                    run_cmd(
+                        [
+                            ffmpeg,
+                            "-y",
+                            "-i",
+                            str(item["scene_audio_path"]),
+                            "-af",
+                            f"apad=whole_dur={td:.3f},atrim=0:{td:.3f},asetpts=PTS-STARTPTS",
+                            "-ar",
+                            "48000",
+                            "-ac",
+                            "2",
+                            "-c:a",
+                            "pcm_s16le",
+                            str(a_dst),
+                        ],
+                        check=True,
+                    )
+                else:
+                    run_cmd(
+                        [
+                            ffmpeg,
+                            "-y",
+                            "-f",
+                            "lavfi",
+                            "-i",
+                            "anullsrc=channel_layout=stereo:sample_rate=48000",
+                            "-t",
+                            f"{td:.3f}",
+                            "-c:a",
+                            "pcm_s16le",
+                            str(a_dst),
+                        ],
+                        check=True,
+                    )
+                aud_parts.append(a_dst)
+            aud_list = tmp / "aud_concat.txt"
+            aud_list.write_text("\n".join(f"file '{p.as_posix()}'" for p in aud_parts) + "\n", encoding="utf-8")
+            mix_source = tmp / "audio_concat.wav"
+            run_cmd(
+                [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(aud_list), "-c", "copy", str(mix_source)],
+                check=True,
+            )
+
+        # Legendas ASS opcionais em até 2 linhas
+        ass_path: Path | None = None
+        if words_path or srt_path:
+            if words_path:
+                wdata = load_json(words_path.resolve())
+                words = wdata.get("words", wdata if isinstance(wdata, list) else [])
+            else:
+                assert srt_path is not None
+                words = parse_srt(srt_path.resolve().read_text(encoding="utf-8"))
+            if words:
+                margin_v = int(round(height * (0.19 if height > width else 0.10)))
+                font_size = max(24, int(round(min(width, height) * 0.054)))
+                ass_text = build_ass_karaoke(words, width=width, height=height, font_size=font_size, margin_v=margin_v)
+                ass_path = tmp / "captions.ass"
+                ass_path.write_text(ass_text, encoding="utf-8")
+
+        final_cmd = [ffmpeg, "-y", "-i", str(video_only)]
+        if mix_source is not None:
+            final_cmd.extend(["-i", str(mix_source)])
+            af_filter = build_two_pass_loudnorm_filter(
+                mix_source,
+                target_lufs=target_lufs,
+                true_peak=-1.0,
+                lra=9.0,
+                trim_to_sec=total_dur,
+            )
+        else:
+            final_cmd.extend(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"])
+            af_filter = f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS"
+
+        if ass_path is not None:
+            final_cmd.extend(["-vf", build_ass_filter(ass_path)])
+
+        final_cmd.extend(
+            [
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "libx264",
+                "-profile:v",
+                "high",
+                "-preset",
+                "medium",
+                "-crf",
+                "20",
+                "-pix_fmt",
+                "yuv420p",
+                "-color_range",
+                "tv",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-colorspace",
+                "bt709",
+                "-af",
+                af_filter,
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-t",
+                f"{total_dur:.3f}",
+                "-movflags",
+                "+faststart",
+                str(out_mp4),
+            ]
+        )
+        run_cmd(final_cmd, check=True)
+
+    # Salva scene_plan.json compatível com assemble_video.py
+    scene_plan = {
+        "schema_version": "1.0.0",
+        "project_id": f"{Path(manifest['script_path']).stem}_ep{manifest['episode']}",
+        "format": manifest["format"],
+        "fps": fps,
+        "width": width,
+        "height": height,
+        "target_lufs": target_lufs,
+        "audio_sample_rate": 48000,
+        "clips": scene_plan_clips,
+    }
+    scene_plan_path = base_dir / "scene_plan.json"
+    if not validate_against_schema(scene_plan, "scene_plan.schema.json"):
+        save_json(scene_plan_path, scene_plan)
+        result["scene_plan_json"] = str(scene_plan_path)
+
+    if not skip_qa:
+        qa_report = run_media_qa(
+            out_mp4,
+            expected_format=str(manifest["format"]),
+            target_lufs=target_lufs,
+            report_out=base_dir / "qa_report.json",
+        )
+        result["qa"] = qa_report
+
+    save_json(base_dir / "assembly_report.json", result)
+    return result
+
+
+def main() -> int:
+    configure_utf8()
+    load_project_env()
+    parser = argparse.ArgumentParser(description="Pipeline modular de Minidrama (prompts -> ingestão -> lip-sync opcional -> montagem).")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_exp = sub.add_parser("export", help="Exporta pacote de prompts (JSON + Markdown) e manifesto inicial.")
+    p_exp.add_argument("--script", required=True, help="Caminho para minidrama_script.json.")
+    p_exp.add_argument("--bible", default=None, help="Caminho opcional para character_bible.json.")
+    p_exp.add_argument("--out-dir", required=True, help="Pasta de trabalho do episódio.")
+    p_exp.add_argument("--width", type=int, default=None)
+    p_exp.add_argument("--height", type=int, default=None)
+    p_exp.add_argument("--fps", type=int, default=24, choices=[24, 25, 30, 60])
+    p_exp.add_argument("--target-lufs", type=float, default=-14.0)
+
+    p_ing = sub.add_parser("ingest", help="Ingere clipes externos e extrai último frame limpo para chain_last_frame.")
+    p_ing.add_argument("--manifest", required=True)
+    p_ing.add_argument("--clips-dir", default=None)
+    p_ing.add_argument("--tolerance", type=float, default=1.5)
+    p_ing.add_argument("--no-frames", action="store_true")
+
+    p_ls = sub.add_parser("lipsync", help="Aplica adaptador local opcional de lip-sync nos clipes com diálogo.")
+    p_ls.add_argument("--manifest", required=True)
+    p_ls.add_argument("--engine", choices=["off", "auto", "wav2lip", "musetalk", "latentsync", "custom"], default="off")
+    p_ls.add_argument("--custom-cmd", default=None, help="Comando local com placeholders {video}, {audio}, {out} (sem shell=True).")
+    p_ls.add_argument("--scene-audio-dir", default=None)
+    p_ls.add_argument("--audio", default=None, help="Áudio mestre opcional para fatiar por cena.")
+
+    p_asm = sub.add_parser("assemble", help="Reconcilia durações, monta o episódio BT.709/tv com áudio existente e roda QA.")
+    p_asm.add_argument("--manifest", required=True)
+    p_asm.add_argument("--out", required=True)
+    p_asm.add_argument("--audio", default=None, help="Faixa de áudio mestre existente (ex.: mix_final.wav ou voz.wav).")
+    p_asm.add_argument("--scene-audio-dir", default=None, help="Pasta opcional com áudios individuais (<scene_id>.wav).")
+    p_asm.add_argument("--words", default=None, help="palavras.json opcional para legendas karaokê.")
+    p_asm.add_argument("--srt", default=None, help="Arquivo .srt opcional para legendas karaokê.")
+    p_asm.add_argument("--max-hold", type=float, default=1.5)
+    p_asm.add_argument("--allow-partial", action="store_true")
+    p_asm.add_argument("--dry-run", action="store_true")
+    p_asm.add_argument("--skip-qa", action="store_true")
+    p_asm.add_argument("--force", action="store_true", help="Permite exit code 0 mesmo se o Portão 5 (QA) reprovar.")
+
+    args = parser.parse_args()
+    if args.command == "export":
+        res = export_prompt_pack(
+            Path(args.script),
+            Path(args.out_dir),
+            bible_path=Path(args.bible) if args.bible else None,
+            width=args.width,
+            height=args.height,
+            fps=args.fps,
+            target_lufs=args.target_lufs,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "ingest":
+        res = ingest_clips(
+            Path(args.manifest),
+            clips_dir=Path(args.clips_dir) if args.clips_dir else None,
+            duration_tolerance_sec=args.tolerance,
+            extract_frames=not args.no_frames,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "lipsync":
+        res = apply_lipsync_batch(
+            Path(args.manifest),
+            engine=args.engine,
+            custom_cmd=args.custom_cmd,
+            scene_audio_dir=Path(args.scene_audio_dir) if args.scene_audio_dir else None,
+            master_audio=Path(args.audio) if args.audio else None,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    res = assemble_episode(
+        Path(args.manifest),
+        Path(args.out),
+        audio_path=Path(args.audio) if args.audio else None,
+        scene_audio_dir=Path(args.scene_audio_dir) if args.scene_audio_dir else None,
+        words_path=Path(args.words) if args.words else None,
+        srt_path=Path(args.srt) if args.srt else None,
+        max_hold_sec=args.max_hold,
+        dry_run=args.dry_run,
+        allow_partial=args.allow_partial,
+        skip_qa=args.skip_qa,
+    )
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    qa = res.get("qa")
+    if isinstance(qa, dict) and not qa.get("passed", True) and not args.force:
+        print("[QA] Bloqueado (Portão 5): corrija as falhas acima ou use --force para rascunho.", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

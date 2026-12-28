@@ -19,10 +19,10 @@ import {
 import { useState } from 'react';
 
 const STATS = [
-  { value: '24', label: 'Scripts Python' },
+  { value: '26', label: 'Scripts Python' },
   { value: '13', label: 'Skills (SKILL.md)' },
-  { value: '7', label: 'Estilos · 10 Schemas' },
-  { value: '57', label: 'Testes (6 FFmpeg reais)' },
+  { value: '7', label: 'Estilos · 11 Schemas' },
+  { value: '62', label: 'Testes (8 FFmpeg reais)' },
 ];
 
 const MODULES = [
@@ -41,8 +41,8 @@ const MODULES = [
   {
     code: 'C',
     title: 'Minidramas, Comic 2D e Podcast',
-    desc: 'Rejeição relativa de fade-out no Scene Chaining, capa estática Bangers/Anton (--bg sem perder frame), animação 2.5D sem -shortest, karaokê .ass de até 2 linhas (\\N) com pausas \\k e score viral por transcrição.',
-    files: 'extract_last_frame.py · build_comic_cover.py · render_comic_reel.py · podcast_cutter.py · ass_captions.py',
+    desc: 'Orquestrador de minidrama (prompts → ingestão → lip-sync local opcional → montagem BT.709/tv), cena encadeada sem fade, capa Bangers/Anton, animação 2.5D sem -shortest e karaokê .ass de 2 linhas.',
+    files: 'minidrama_pipeline.py · extract_last_frame.py · build_comic_cover.py · render_comic_reel.py · podcast_cutter.py · ass_captions.py',
   },
   {
     code: 'D',
@@ -64,13 +64,23 @@ const MODULES = [
   },
 ];
 
-type ChangeVersion = 'all' | 'v2.6' | 'v2.5' | 'v2.4' | 'v2.3' | 'v2.2' | 'v2.1';
+type ChangeVersion = 'all' | 'v2.7' | 'v2.6' | 'v2.5' | 'v2.4' | 'v2.3' | 'v2.2' | 'v2.1';
 
 const RECENT_CHANGES: Array<{
   version: Exclude<ChangeVersion, 'all'>;
   scope: string;
   summary: string;
 }> = [
+  {
+    version: 'v2.7',
+    scope: 'minidrama_pipeline.py',
+    summary: 'Novo módulo aditivo (export, ingest, lipsync local opcional sem shell=True e assemble BT.709/tv com áudio existente + Portão 5 QA).',
+  },
+  {
+    version: 'v2.7',
+    scope: 'minidrama_manifest.schema.json',
+    summary: 'Novo schema de manifesto persistente (status, SHA-256 incremental, frame de continuidade e status de lip-sync) + 5 testes dedicados.',
+  },
   {
     version: 'v2.6',
     scope: 'generate_voice.py',
@@ -205,8 +215,8 @@ const SNIPPETS = {
     label: 'Testes & QA',
     code: `cd video-forge-ai
 python3 -m unittest discover -s tests -v
-# Inclui 6 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass e áudio curto -14 LUFS)
-# Resultado atual: 57 testes (54 aprovados, 3 pulados sem Pillow/NumPy neste container)`,
+# Inclui 8 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto e minidrama)
+# Resultado atual: 62 testes (59 aprovados, 3 pulados sem Pillow/NumPy neste container)`,
   },
   comic: {
     label: 'Comic 2D + Podcast',
@@ -261,7 +271,7 @@ export default function App() {
         <header className="border-b-2 border-[#29292B] pb-8">
           <div className="flex flex-wrap items-center gap-3 text-xs font-mono uppercase tracking-[0.16em] text-[#29292B]/70">
             <span className="inline-flex items-center gap-1.5 border border-[#29292B] bg-[#E5D64B] px-2.5 py-1 font-bold text-[#29292B]">
-              <Sparkles className="h-3.5 w-3.5" /> v2.6.0 · MIT
+              <Sparkles className="h-3.5 w-3.5" /> v2.7.0 · MIT
             </span>
             <span className="inline-flex items-center gap-1.5">
               <FolderGit2 className="h-3.5 w-3.5" /> /video-forge-ai
@@ -333,7 +343,7 @@ export default function App() {
               Correções e melhorias recentes
             </h2>
             <div className="flex flex-wrap gap-1.5 font-mono text-xs">
-              {(['all', 'v2.6', 'v2.5', 'v2.4', 'v2.3', 'v2.2', 'v2.1'] as const).map((ver) => (
+              {(['all', 'v2.7', 'v2.6', 'v2.5', 'v2.4', 'v2.3', 'v2.2', 'v2.1'] as const).map((ver) => (
                 <button
                   key={ver}
                   type="button"

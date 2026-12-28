@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://video-forge-ai.local/schemas/minidrama_manifest.schema.json",
+  "title": "Manifesto de Ingestão e Montagem de Minidrama",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "title",
+    "episode",
+    "format",
+    "width",
+    "height",
+    "fps",
+    "target_lufs",
+    "script_path",
+    "scenes"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "title": { "type": "string" },
+    "episode": { "type": "integer", "minimum": 1 },
+    "format": { "type": "string", "enum": ["9:16", "16:9"] },
+    "width": { "type": "integer", "minimum": 360 },
+    "height": { "type": "integer", "minimum": 360 },
+    "fps": { "type": "integer", "enum": [24, 25, 30, 60] },
+    "target_lufs": { "type": "number", "minimum": -30, "maximum": -8 },
+    "script_path": { "type": "string" },
+    "character_bible_path": { "type": ["string", "null"] },
+    "prompts_json_path": { "type": ["string", "null"] },
+    "scenes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "scene_id",
+          "expected_filename",
+          "target_duration_sec",
+          "continuity_mode",
+          "has_dialogue",
+          "status",
+          "lip_sync"
+        ],
+        "properties": {
+          "scene_id": { "type": "string" },
+          "location_id": { "type": "string" },
+          "expected_filename": { "type": "string" },
+          "target_duration_sec": { "type": "number", "minimum": 0.5 },
+          "continuity_mode": {
+            "type": "string",
+            "enum": ["opening", "chain_last_frame", "intentional_cut_angle", "intentional_cut_time"]
+          },
+          "audio_transition": {
+            "type": "string",
+            "enum": ["hard", "j_cut", "l_cut", "crossfade"]
+          },
+          "reference_frame_path": { "type": ["string", "null"] },
+          "has_dialogue": { "type": "boolean" },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "ready", "duration_mismatch", "invalid"]
+          },
+          "clip_path": { "type": ["string", "null"] },
+          "clip_sha256": { "type": ["string", "null"] },
+          "measured_width": { "type": ["integer", "null"] },
+          "measured_height": { "type": ["integer", "null"] },
+          "measured_duration_sec": { "type": ["number", "null"] },
+          "last_clean_frame_path": { "type": ["string", "null"] },
+          "frame_extractor": { "type": ["string", "null"] },
+          "scene_audio_path": { "type": ["string", "null"] },
+          "warnings": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "lip_sync": {
+            "type": "object",
+            "required": ["status", "applied"],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["pending", "skipped", "applied", "failed_fallback"]
+              },
+              "applied": { "type": "boolean" },
+              "engine": { "type": ["string", "null"] },
+              "output_path": { "type": ["string", "null"] },
+              "reason": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    }
+  }
+}
