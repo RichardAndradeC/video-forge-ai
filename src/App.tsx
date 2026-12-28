@@ -22,7 +22,7 @@ const STATS = [
   { value: '26', label: 'Scripts Python' },
   { value: '13', label: 'Skills (SKILL.md)' },
   { value: '7', label: 'Estilos · 11 Schemas' },
-  { value: '64', label: 'Testes (9 FFmpeg reais)' },
+  { value: '66', label: 'Testes (10 FFmpeg reais)' },
 ];
 
 const MODULES = [
@@ -74,12 +74,12 @@ const RECENT_CHANGES: Array<{
   {
     version: 'v2.7',
     scope: 'minidrama_pipeline.py',
-    summary: 'Módulo aditivo (export/ingest/lipsync/assemble), alinhamento de cenas por --words/--srt, -c:v copy sem legenda, intermediário ultrafast com legenda, --preset e cache em cache_clips/.',
+    summary: 'Módulo aditivo (export/ingest/lipsync/assemble), alinhamento por --words/--srt, preset padrão veryfast, legenda ASS fatiada por cena + -c:v copy no mux final, workers paralelos (até 4), skip de loudnorm (±0,5 LUFS), --width/--height no assemble e cache em cache_clips/.',
   },
   {
     version: 'v2.7',
     scope: 'minidrama_manifest.schema.json',
-    summary: 'Novo schema de manifesto persistente (status, SHA-256 incremental, frame de continuidade e status de lip-sync) + 5 testes dedicados.',
+    summary: 'Novo schema de manifesto persistente (status, SHA-256 incremental, frame de continuidade e status de lip-sync) + 9 testes dedicados.',
   },
   {
     version: 'v2.6',
@@ -215,8 +215,8 @@ const SNIPPETS = {
     label: 'Testes & QA',
     code: `cd video-forge-ai
 python3 -m unittest discover -s tests -v
-# Inclui 9 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto e minidrama)
-# Resultado atual: 64 testes (61 aprovados, 3 pulados sem Pillow/NumPy neste container)`,
+# Inclui 10 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto e minidrama)
+# Resultado atual: 66 testes (63 aprovados, 3 pulados sem Pillow/NumPy neste container)`,
   },
   comic: {
     label: 'Comic 2D + Podcast',

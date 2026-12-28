@@ -18,9 +18,11 @@ Subcomandos:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -29,8 +31,9 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ass_captions import build_ass_karaoke, parse_srt
+from ass_captions import build_ass_karaoke, format_ass_time, parse_srt
 from common import (
+    MIN_LOUDNORM_SEC,
     REPO_ROOT,
     build_ass_filter,
     build_two_pass_loudnorm_filter,
@@ -39,6 +42,7 @@ from common import (
     find_ffmpeg,
     load_json,
     load_project_env,
+    measure_loudnorm_stats,
     probe_media,
     run_cmd,
     save_json,
@@ -848,6 +852,106 @@ def _load_words_input(words_path: Path | None, srt_path: Path | None) -> list[di
     return []
 
 
+_ASS_TIME_RE = re.compile(r"^(\d+):(\d{1,2}):(\d{1,2})[.,](\d{1,3})$")
+
+
+def _parse_ass_time(stamp: str) -> float:
+    m = _ASS_TIME_RE.match(stamp.strip())
+    if not m:
+        raise ValueError(f"Timestamp ASS inválido: {stamp!r}")
+    h, mm, ss, frac = m.groups()
+    frac_sec = int(frac) / (10 ** len(frac))
+    return int(h) * 3600 + int(mm) * 60 + int(ss) + frac_sec
+
+
+def _slice_ass_for_scene(full_ass: str, scene_start: float, scene_dur: float) -> str | None:
+    """Recorta e desloca linhas `Dialogue:` de um ASS completo para `[0, scene_dur]` da cena."""
+    if not full_ass or scene_dur <= 0:
+        return None
+    scene_end = scene_start + scene_dur
+    header_lines: list[str] = []
+    sliced_dialogues: list[str] = []
+    for raw_line in full_ass.splitlines():
+        if raw_line.startswith("Dialogue:"):
+            prefix, rest = raw_line.split(":", 1)
+            fields = rest.lstrip().split(",", 9)
+            if len(fields) < 10:
+                continue
+            try:
+                ev_start = _parse_ass_time(fields[1])
+                ev_end = _parse_ass_time(fields[2])
+            except ValueError:
+                continue
+            if ev_end <= scene_start + 0.005 or ev_start >= scene_end - 0.005:
+                continue
+            new_start = max(0.0, ev_start - scene_start)
+            new_end = min(scene_dur, ev_end - scene_start)
+            if new_end - new_start < 0.01:
+                continue
+            fields[1] = format_ass_time(new_start)
+            fields[2] = format_ass_time(new_end)
+            sliced_dialogues.append(f"{prefix}: {','.join(fields)}")
+        elif not sliced_dialogues:
+            header_lines.append(raw_line)
+    if not sliced_dialogues:
+        return None
+    return "\n".join(header_lines + sliced_dialogues) + "\n"
+
+
+def _evaluate_loudnorm_skip(
+    stats: dict[str, Any] | None,
+    target_lufs: float,
+    *,
+    tolerance_lufs: float = 0.5,
+    max_tp_db: float = -0.9,
+) -> tuple[bool, float | None, float | None]:
+    if not stats:
+        return False, None, None
+    try:
+        raw_i = stats["input_i"]
+        raw_tp = stats["input_tp"]
+        if any(str(v).strip().lower() in {"nan", "inf", "-inf", "none", ""} for v in (raw_i, raw_tp)):
+            return False, None, None
+        m_i = float(raw_i)
+        m_tp = float(raw_tp)
+    except (KeyError, ValueError, TypeError):
+        return False, None, None
+    should_skip = abs(m_i - target_lufs) <= tolerance_lufs and m_tp <= max_tp_db
+    return should_skip, m_i, m_tp
+
+
+def _should_skip_loudnorm(
+    mix_source: Path,
+    target_lufs: float,
+    *,
+    tolerance_lufs: float = 0.5,
+    max_tp_db: float = -0.9,
+    pad_to_sec: float | None = None,
+) -> tuple[bool, dict[str, Any] | None]:
+    """Mede `mix_source` uma única vez e indica se `loudnorm` pode ser pulado."""
+    stats = measure_loudnorm_stats(
+        mix_source,
+        target_lufs=target_lufs,
+        true_peak=-1.0,
+        lra=9.0,
+        pad_to_sec=pad_to_sec,
+    )
+    skip, _, _ = _evaluate_loudnorm_skip(
+        stats,
+        target_lufs,
+        tolerance_lufs=tolerance_lufs,
+        max_tp_db=max_tp_db,
+    )
+    return skip, stats
+
+
+def _validate_even_dim(value: int, label: str) -> int:
+    dim = int(value)
+    if dim < 360 or dim % 2 != 0:
+        raise ValueError(f"{label} inválido ({dim}): use um inteiro par >= 360.")
+    return dim
+
+
 def assemble_episode(
     manifest_path: Path,
     out_mp4: Path,
@@ -857,7 +961,10 @@ def assemble_episode(
     words_path: Path | None = None,
     srt_path: Path | None = None,
     max_hold_sec: float = 1.5,
-    preset: str = "medium",
+    preset: str = "veryfast",
+    width: int | None = None,
+    height: int | None = None,
+    workers: int | None = None,
     use_cache: bool = True,
     dry_run: bool = False,
     allow_partial: bool = False,
@@ -896,27 +1003,37 @@ def assemble_episode(
         dialogue_token_counts=dialogue_counts,
     )
     total_dur = round(sum(p["target_duration_sec"] for p in recon_plan), 3)
-    width = int(manifest["width"])
-    height = int(manifest["height"])
+    eff_width = _validate_even_dim(width, "--width") if width is not None else int(manifest["width"])
+    eff_height = _validate_even_dim(height, "--height") if height is not None else int(manifest["height"])
+    eff_format = (
+        classify_aspect_ratio(eff_width, eff_height)
+        if (width is not None or height is not None)
+        else str(manifest["format"])
+    )
     fps = int(manifest["fps"])
     target_lufs = float(manifest["target_lufs"])
     has_captions = bool(words)
-    video_encode_mode = "single_final_with_captions" if has_captions else "copy_no_captions"
-    inter_preset = "ultrafast" if has_captions else preset
-    inter_crf = "15" if has_captions else "20"
+    # Com ou sem legendas, cada cena é normalizada uma única vez e o mux final usa `-c:v copy`.
+    video_encode_mode = "single_pass_per_scene_copy_mux" if has_captions else "copy_no_captions"
+    max_workers = max(1, min(4, int(workers) if workers is not None else (os.cpu_count() or 1)))
+    scene_workers = max(1, min(max_workers, len(recon_plan)))
+    scene_crf = "20"
 
     result: dict[str, Any] = {
         "title": manifest["title"],
         "episode": manifest["episode"],
         "output": str(out_mp4.resolve()),
-        "width": width,
-        "height": height,
+        "format": eff_format,
+        "width": eff_width,
+        "height": eff_height,
         "fps": fps,
         "target_lufs": target_lufs,
         "total_duration_sec": total_dur,
         "timing_mode": timing_mode,
         "video_encode_mode": video_encode_mode,
         "video_preset": preset,
+        "workers_used": scene_workers,
+        "loudnorm_skipped": False,
         "cache_hits": 0,
         "missing_scenes": missing,
         "scenes": recon_plan,
@@ -936,71 +1053,126 @@ def assemble_episode(
     out_mp4 = out_mp4.resolve()
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
 
+    full_ass_text = ""
+    if words:
+        margin_v = int(round(eff_height * (0.19 if eff_height > eff_width else 0.10)))
+        font_size = max(24, int(round(min(eff_width, eff_height) * 0.054)))
+        full_ass_text = build_ass_karaoke(
+            words,
+            width=eff_width,
+            height=eff_height,
+            font_size=font_size,
+            margin_v=margin_v,
+        )
+
     with tempfile.TemporaryDirectory(prefix="vf_minidrama_") as tmpdir:
         tmp = Path(tmpdir)
-        norm_clips: list[Path] = []
-        scene_plan_clips: list[dict[str, Any]] = []
-        cache_hits = 0
+        jobs: list[dict[str, Any]] = []
+        cursor = 0.0
         for idx, (sc_raw, item) in enumerate(zip(active_scenes, recon_plan)):
             src = Path(str(item["clip_path"]))
             target_dur = float(item["target_duration_sec"])
+            scene_ass_text = _slice_ass_for_scene(full_ass_text, cursor, target_dur) if full_ass_text else None
+            cursor += target_dur
+            ass_hash = hashlib.sha256(scene_ass_text.encode("utf-8")).hexdigest()[:12] if scene_ass_text else ""
             src_hash = sc_raw.get("clip_sha256") or compute_sha256(src)
             cache_key = hashlib.sha256(
-                f"{src_hash}|{width}|{height}|{fps}|{target_dur:.3f}|{item['delta_sec']:.3f}|{inter_preset}|{inter_crf}".encode(
+                f"{src_hash}|{eff_width}|{eff_height}|{fps}|{target_dur:.3f}|{item['delta_sec']:.3f}|{preset}|{scene_crf}|{ass_hash}".encode(
                     "utf-8"
                 )
             ).hexdigest()[:16]
             dst = (cache_dir / f"{item['scene_id']}_{cache_key}.mp4") if use_cache else (tmp / f"clip_{idx:03d}.mp4")
+            scene_ass_path: Path | None = None
+            if scene_ass_text:
+                scene_ass_path = tmp / f"scene_{idx:03d}.ass"
+                scene_ass_path.write_text(scene_ass_text, encoding="utf-8")
+            jobs.append(
+                {
+                    "idx": idx,
+                    "src": src,
+                    "dst": dst,
+                    "target_dur": target_dur,
+                    "delta_sec": float(item["delta_sec"]),
+                    "scene_ass_path": scene_ass_path,
+                    "item": item,
+                }
+            )
+
+        def _normalize_one(job: dict[str, Any]) -> tuple[int, Path, bool]:
+            dst: Path = job["dst"]
             if use_cache and dst.is_file() and dst.stat().st_size > 0:
+                return job["idx"], dst, True
+            vf_parts = [
+                f"scale={eff_width}:{eff_height}:force_original_aspect_ratio=increase",
+                f"crop={eff_width}:{eff_height}",
+                "setsar=1",
+                f"fps={fps}",
+            ]
+            if job["delta_sec"] > 0.04:
+                vf_parts.append(f"tpad=stop_mode=clone:stop_duration={job['delta_sec'] + 0.15:.3f}")
+            if job["scene_ass_path"] is not None:
+                vf_parts.append(build_ass_filter(job["scene_ass_path"]))
+            vf_parts.append("format=yuv420p")
+            run_cmd(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-i",
+                    str(job["src"]),
+                    "-an",
+                    "-vf",
+                    ",".join(vf_parts),
+                    "-t",
+                    f"{job['target_dur']:.3f}",
+                    "-c:v",
+                    "libx264",
+                    "-profile:v",
+                    "high",
+                    "-preset",
+                    preset,
+                    "-crf",
+                    scene_crf,
+                    "-color_range",
+                    "tv",
+                    "-color_primaries",
+                    "bt709",
+                    "-color_trc",
+                    "bt709",
+                    "-colorspace",
+                    "bt709",
+                    str(dst),
+                ],
+                check=True,
+            )
+            return job["idx"], dst, False
+
+        ordered_results: dict[int, tuple[Path, bool]] = {}
+        if scene_workers == 1:
+            for job in jobs:
+                j_idx, j_dst, j_hit = _normalize_one(job)
+                ordered_results[j_idx] = (j_dst, j_hit)
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=scene_workers) as pool:
+                futures = [pool.submit(_normalize_one, job) for job in jobs]
+                for fut in concurrent.futures.as_completed(futures):
+                    j_idx, j_dst, j_hit = fut.result()
+                    ordered_results[j_idx] = (j_dst, j_hit)
+
+        norm_clips: list[Path] = []
+        scene_plan_clips: list[dict[str, Any]] = []
+        cache_hits = 0
+        for job in jobs:
+            j_dst, j_hit = ordered_results[job["idx"]]
+            if j_hit:
                 cache_hits += 1
-            else:
-                vf_parts = [
-                    f"scale={width}:{height}:force_original_aspect_ratio=increase",
-                    f"crop={width}:{height}",
-                    "setsar=1",
-                    f"fps={fps}",
-                ]
-                if item["delta_sec"] > 0.04:
-                    vf_parts.append(f"tpad=stop_mode=clone:stop_duration={item['delta_sec'] + 0.15:.3f}")
-                vf_parts.append("format=yuv420p")
-                run_cmd(
-                    [
-                        ffmpeg,
-                        "-y",
-                        "-i",
-                        str(src),
-                        "-an",
-                        "-vf",
-                        ",".join(vf_parts),
-                        "-t",
-                        f"{target_dur:.3f}",
-                        "-c:v",
-                        "libx264",
-                        "-profile:v",
-                        "high",
-                        "-preset",
-                        inter_preset,
-                        "-crf",
-                        inter_crf,
-                        "-color_range",
-                        "tv",
-                        "-color_primaries",
-                        "bt709",
-                        "-color_trc",
-                        "bt709",
-                        "-colorspace",
-                        "bt709",
-                        str(dst),
-                    ],
-                    check=True,
-                )
-            norm_clips.append(dst)
+            norm_clips.append(j_dst)
+            item = job["item"]
             scene_plan_clips.append(
                 {
                     "id": item["scene_id"],
-                    "path": str(src),
+                    "path": str(job["src"]),
                     "chapter_title": None,
-                    "duration_sec": target_dur,
+                    "duration_sec": job["target_dur"],
                     "continuity_mode": item["continuity_mode"],
                     "first_frame_source": None,
                 }
@@ -1082,61 +1254,49 @@ def assemble_episode(
                 check=True,
             )
 
-        # Legendas ASS opcionais em até 2 linhas (evita re-encode de vídeo quando ausentes)
-        ass_path: Path | None = None
-        if words:
-            margin_v = int(round(height * (0.19 if height > width else 0.10)))
-            font_size = max(24, int(round(min(width, height) * 0.054)))
-            ass_text = build_ass_karaoke(words, width=width, height=height, font_size=font_size, margin_v=margin_v)
-            ass_path = tmp / "captions.ass"
-            ass_path.write_text(ass_text, encoding="utf-8")
-
+        # Mux final sempre com `-c:v copy` (legendas já foram queimadas por cena)
         final_cmd = [ffmpeg, "-y", "-i", str(video_only)]
         if mix_source is not None:
             final_cmd.extend(["-i", str(mix_source)])
-            af_filter = build_two_pass_loudnorm_filter(
+            src_audio_dur = float(probe_media(mix_source).get("duration_sec") or 0.0)
+            needs_pad = src_audio_dur < MIN_LOUDNORM_SEC or total_dur > src_audio_dur
+            eff_pad = max(MIN_LOUDNORM_SEC, total_dur, src_audio_dur) if needs_pad else None
+            skip_ln, ln_stats = _should_skip_loudnorm(
                 mix_source,
-                target_lufs=target_lufs,
-                true_peak=-1.0,
-                lra=9.0,
-                trim_to_sec=total_dur,
+                target_lufs,
+                pad_to_sec=eff_pad,
             )
+            _, measured_i, measured_tp = _evaluate_loudnorm_skip(ln_stats, target_lufs)
+            result["loudnorm_skipped"] = skip_ln
+            if measured_i is not None:
+                result["measured_input_i"] = round(measured_i, 2)
+            if measured_tp is not None:
+                result["measured_input_tp"] = round(measured_tp, 2)
+            if skip_ln:
+                af_filter = f"apad=whole_dur={total_dur:.3f},atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS"
+            else:
+                af_filter = build_two_pass_loudnorm_filter(
+                    mix_source,
+                    target_lufs=target_lufs,
+                    true_peak=-1.0,
+                    lra=9.0,
+                    pad_to_sec=eff_pad,
+                    trim_to_sec=total_dur,
+                    fallback_stats=ln_stats,
+                )
         else:
             final_cmd.extend(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"])
             af_filter = f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS"
-
-        final_cmd.extend(["-map", "0:v:0", "-map", "1:a:0"])
-        if ass_path is not None:
-            final_cmd.extend(
-                [
-                    "-vf",
-                    build_ass_filter(ass_path),
-                    "-c:v",
-                    "libx264",
-                    "-profile:v",
-                    "high",
-                    "-preset",
-                    preset,
-                    "-crf",
-                    "20",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-color_range",
-                    "tv",
-                    "-color_primaries",
-                    "bt709",
-                    "-color_trc",
-                    "bt709",
-                    "-colorspace",
-                    "bt709",
-                ]
-            )
-        else:
-            # Sem legendas: copia stream de vídeo já normalizado (corta 2º re-encode)
-            final_cmd.extend(["-c:v", "copy"])
+            result["loudnorm_skipped"] = True
 
         final_cmd.extend(
             [
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "copy",
                 "-af",
                 af_filter,
                 "-c:a",
@@ -1160,10 +1320,10 @@ def assemble_episode(
     scene_plan = {
         "schema_version": "1.0.0",
         "project_id": f"{Path(manifest['script_path']).stem}_ep{manifest['episode']}",
-        "format": manifest["format"],
+        "format": eff_format,
         "fps": fps,
-        "width": width,
-        "height": height,
+        "width": eff_width,
+        "height": eff_height,
         "target_lufs": target_lufs,
         "audio_sample_rate": 48000,
         "clips": scene_plan_clips,
@@ -1176,7 +1336,7 @@ def assemble_episode(
     if not skip_qa:
         qa_report = run_media_qa(
             out_mp4,
-            expected_format=str(manifest["format"]),
+            expected_format=eff_format,
             target_lufs=target_lufs,
             report_out=base_dir / "qa_report.json",
         )
@@ -1225,8 +1385,16 @@ def main() -> int:
     p_asm.add_argument(
         "--preset",
         choices=["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"],
-        default="medium",
-        help="Preset x264 do encode final (ex.: veryfast/fast para produção em série).",
+        default="veryfast",
+        help="Preset x264 por cena (padrão: veryfast; use medium/slow para máxima qualidade).",
+    )
+    p_asm.add_argument("--width", type=int, default=None, help="Sobrescreve largura de saída (inteiro par >= 360, ex.: 720).")
+    p_asm.add_argument("--height", type=int, default=None, help="Sobrescreve altura de saída (inteiro par >= 360, ex.: 1280).")
+    p_asm.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help="Número de encodes de cena em paralelo (1–4; padrão automático limitado a 4).",
     )
     p_asm.add_argument("--no-cache", action="store_true", help="Desativa reuso de clipes normalizados em cache_clips/.")
     p_asm.add_argument("--allow-partial", action="store_true")
@@ -1278,6 +1446,9 @@ def main() -> int:
         srt_path=Path(args.srt) if args.srt else None,
         max_hold_sec=args.max_hold,
         preset=args.preset,
+        width=args.width,
+        height=args.height,
+        workers=args.workers,
         use_cache=not args.no_cache,
         dry_run=args.dry_run,
         allow_partial=args.allow_partial,
