@@ -22,7 +22,7 @@ const STATS = [
   { value: '26', label: 'Scripts Python' },
   { value: '13', label: 'Skills (SKILL.md)' },
   { value: '7', label: 'Estilos · 11 Schemas' },
-  { value: '62', label: 'Testes (8 FFmpeg reais)' },
+  { value: '64', label: 'Testes (9 FFmpeg reais)' },
 ];
 
 const MODULES = [
@@ -74,7 +74,7 @@ const RECENT_CHANGES: Array<{
   {
     version: 'v2.7',
     scope: 'minidrama_pipeline.py',
-    summary: 'Novo módulo aditivo (export, ingest, lipsync local opcional sem shell=True e assemble BT.709/tv com áudio existente + Portão 5 QA).',
+    summary: 'Módulo aditivo (export/ingest/lipsync/assemble), alinhamento de cenas por --words/--srt, -c:v copy sem legenda, intermediário ultrafast com legenda, --preset e cache em cache_clips/.',
   },
   {
     version: 'v2.7',
@@ -215,8 +215,8 @@ const SNIPPETS = {
     label: 'Testes & QA',
     code: `cd video-forge-ai
 python3 -m unittest discover -s tests -v
-# Inclui 8 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto e minidrama)
-# Resultado atual: 62 testes (59 aprovados, 3 pulados sem Pillow/NumPy neste container)`,
+# Inclui 9 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto e minidrama)
+# Resultado atual: 64 testes (61 aprovados, 3 pulados sem Pillow/NumPy neste container)`,
   },
   comic: {
     label: 'Comic 2D + Podcast',

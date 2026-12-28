@@ -243,6 +243,137 @@ class TestMinidramaPipeline(unittest.TestCase):
             with mock.patch("sys.argv", ["minidrama_pipeline.py", "assemble", "--manifest", "m.json", "--out", "e.mp4", "--force"]):
                 self.assertEqual(minidrama_pipeline.main(), 0)
 
+    def test_word_timestamp_alignment_and_silent_scene(self) -> None:
+        scenes = [
+            {"scene_id": "s01", "target_duration_sec": 3.0},
+            {"scene_id": "s02", "target_duration_sec": 4.0},
+            {"scene_id": "s03", "target_duration_sec": 12.0},  # superestimada no roteiro
+        ]
+        token_counts = {"s01": 2, "s02": 2, "s03": 4}
+        words = [
+            {"text": "Oi", "start": 0.0, "end": 0.7},
+            {"text": "Ana", "start": 0.7, "end": 1.4},
+            {"text": "Tudo", "start": 1.6, "end": 2.3},
+            {"text": "bem", "start": 2.3, "end": 3.0},
+            {"text": "Acabei", "start": 3.4, "end": 4.4},
+            {"text": "de", "start": 4.4, "end": 5.0},
+            {"text": "chegar", "start": 5.0, "end": 6.0},
+            {"text": "aqui", "start": 6.0, "end": 7.2},
+        ]
+        aligned = minidrama_pipeline._align_scene_durations_from_words(scenes, token_counts, words, total_dur=7.5)
+        self.assertIsNotNone(aligned)
+        assert aligned is not None
+        self.assertAlmostEqual(sum(aligned), 7.5, places=3)
+        # s03 fica próxima da duração real (~4.3s), bem menor que os 12s inflados do roteiro
+        self.assertLess(aligned[2], 5.0)
+        self.assertGreater(aligned[2], 3.5)
+
+        # Com cena silenciosa intercalada
+        scenes_s = [
+            {"scene_id": "s01", "target_duration_sec": 2.0},
+            {"scene_id": "s02", "target_duration_sec": 1.5},
+            {"scene_id": "s03", "target_duration_sec": 2.0},
+        ]
+        counts_s = {"s01": 2, "s02": 0, "s03": 2}
+        words_s = [
+            {"text": "Um", "start": 0.0, "end": 0.8},
+            {"text": "dois", "start": 0.8, "end": 1.6},
+            {"text": "três", "start": 3.2, "end": 4.0},
+            {"text": "quatro", "start": 4.0, "end": 4.8},
+        ]
+        aligned_s = minidrama_pipeline._align_scene_durations_from_words(scenes_s, counts_s, words_s, total_dur=5.2)
+        self.assertIsNotNone(aligned_s)
+        assert aligned_s is not None
+        self.assertAlmostEqual(sum(aligned_s), 5.2, places=3)
+        self.assertGreaterEqual(aligned_s[1], 0.5)
+
+    @unittest.skipUnless(common.find_ffmpeg() and common.find_ffprobe(), "FFmpeg/ffprobe não encontrados")
+    def test_encode_modes_preset_and_cache(self) -> None:
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            script = {
+                "schema_version": "1.0.0",
+                "title": "Teste Cache",
+                "episode": 1,
+                "format": "9:16",
+                "target_duration_sec": 10,
+                "arc": {"hook": "h", "conflict": "c", "escalation": "e", "twist_or_climax": "t", "cliffhanger": "f"},
+                "scenes": [
+                    {
+                        "scene_id": "s01",
+                        "location_id": "sala",
+                        "duration_sec": 2.0,
+                        "continuity_mode": "opening",
+                        "camera_direction": "Fixo.",
+                        "acting_notes": "Calmo.",
+                        "visual_prompt": "Sala clara.",
+                        "dialogue": [{"character_id": "a", "line": "Ola mundo", "emotion": "ok", "subtext": "ok"}],
+                        "sfx_cues": [],
+                    },
+                    {
+                        "scene_id": "s02",
+                        "location_id": "sala",
+                        "duration_sec": 5.0,  # propositalmente inflado
+                        "continuity_mode": "intentional_cut_angle",
+                        "camera_direction": "Close.",
+                        "acting_notes": "Firme.",
+                        "visual_prompt": "Mesma sala.",
+                        "dialogue": [{"character_id": "a", "line": "Vamos agora", "emotion": "ok", "subtext": "ok"}],
+                        "sfx_cues": [],
+                    },
+                ],
+            }
+            script_path = tmp / "mini.json"
+            common.save_json(script_path, script)
+            work_dir = tmp / "work"
+            exp = minidrama_pipeline.export_prompt_pack(script_path, work_dir, width=360, height=640, fps=24)
+            manifest_path = Path(exp["manifest"])
+
+            clips_dir = work_dir / "clips"
+            self._make_color_clip(ffmpeg, clips_dir / "s01.mp4", width=360, height=640, duration=2.0, color="navy")
+            self._make_color_clip(ffmpeg, clips_dir / "s02.mp4", width=360, height=640, duration=2.0, color="maroon")
+            minidrama_pipeline.ingest_clips(manifest_path, clips_dir=clips_dir)
+
+            master_audio = tmp / "master.wav"
+            self._make_audio_wav(ffmpeg, master_audio, duration=4.0)
+            out1 = tmp / "ep_nocap1.mp4"
+            out2 = tmp / "ep_nocap2.mp4"
+
+            r1 = minidrama_pipeline.assemble_episode(manifest_path, out1, audio_path=master_audio, preset="veryfast")
+            self.assertEqual(r1["video_encode_mode"], "copy_no_captions")
+            self.assertEqual(r1["video_preset"], "veryfast")
+            self.assertEqual(r1["timing_mode"], "proportional_script")
+            self.assertEqual(r1["cache_hits"], 0)
+            self.assertTrue(r1["qa"]["passed"], f"QA falhou: {r1['qa']['checks']}")
+
+            r2 = minidrama_pipeline.assemble_episode(manifest_path, out2, audio_path=master_audio, preset="veryfast")
+            self.assertEqual(r2["cache_hits"], 2)
+
+            words_file = tmp / "palavras.json"
+            common.save_json(
+                words_file,
+                {
+                    "words": [
+                        {"text": "Ola", "start": 0.0, "end": 0.9},
+                        {"text": "mundo", "start": 0.9, "end": 1.8},
+                        {"text": "Vamos", "start": 2.1, "end": 2.9},
+                        {"text": "agora", "start": 2.9, "end": 3.8},
+                    ]
+                },
+            )
+            out_cap = tmp / "ep_cap.mp4"
+            rcap = minidrama_pipeline.assemble_episode(
+                manifest_path, out_cap, audio_path=master_audio, words_path=words_file, preset="veryfast"
+            )
+            self.assertEqual(rcap["timing_mode"], "word_timestamps")
+            self.assertEqual(rcap["video_encode_mode"], "single_final_with_captions")
+            # Agora s01 e s02 devem ficar equilibradas (~1.95s / ~2.05s) em vez do rateio 2:5 inflado
+            self.assertAlmostEqual(rcap["scenes"][0]["target_duration_sec"], 1.95, delta=0.15)
+            self.assertAlmostEqual(rcap["scenes"][1]["target_duration_sec"], 2.05, delta=0.15)
+            self.assertTrue(rcap["qa"]["passed"], f"QA falhou: {rcap['qa']['checks']}")
+
 
 if __name__ == "__main__":
     unittest.main()

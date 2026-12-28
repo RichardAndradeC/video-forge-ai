@@ -671,13 +671,107 @@ def apply_lipsync_batch(
     return {"manifest": str(manifest_path), "engine": resolved_engine or engine, "summary": counts}
 
 
+def _load_scene_dialogue_token_counts(manifest: dict[str, Any]) -> dict[str, int]:
+    """Lê contagem de tokens de fala por cena a partir do roteiro ou pacote de prompts."""
+    counts: dict[str, int] = {}
+    for key in ("script_path", "prompts_json_path"):
+        raw_path = manifest.get(key)
+        if not raw_path or not Path(raw_path).is_file():
+            continue
+        try:
+            data = load_json(Path(raw_path))
+        except Exception:
+            continue
+        for sc in data.get("scenes", []):
+            sid = str(sc.get("scene_id") or "")
+            if not sid:
+                continue
+            dialogue = sc.get("dialogue", []) or []
+            tokens = sum(len(str(d.get("line", "")).split()) for d in dialogue)
+            counts[sid] = tokens
+        if counts:
+            return counts
+    return counts
+
+
+def _align_scene_durations_from_words(
+    scenes: list[dict[str, Any]],
+    token_counts: dict[str, int],
+    words: list[dict[str, Any]],
+    total_dur: float,
+) -> list[float] | None:
+    """Alinha a duração das cenas aos timestamps reais das falas (palavras.json / .srt)."""
+    if not scenes or not words or total_dur <= 0:
+        return None
+    dialogue_indices = [i for i, sc in enumerate(scenes) if token_counts.get(str(sc["scene_id"]), 0) > 0]
+    if not dialogue_indices:
+        return None
+
+    # Distribui palavras entre as cenas com fala proporcionalmente aos tokens do roteiro
+    d_counts = [max(1, token_counts[str(scenes[i]["scene_id"])]) for i in dialogue_indices]
+    total_tokens = sum(d_counts)
+    total_words = len(words)
+    if total_words < len(dialogue_indices):
+        return None
+
+    spans: dict[int, tuple[float, float]] = {}
+    cursor = 0
+    for pos, (sc_idx, cnt) in enumerate(zip(dialogue_indices, d_counts)):
+        if pos == len(dialogue_indices) - 1:
+            chunk = words[cursor:]
+        else:
+            take = max(1, int(round(total_words * cnt / total_tokens)))
+            rem_scenes = len(dialogue_indices) - pos - 1
+            take = min(take, max(1, total_words - cursor - rem_scenes))
+            chunk = words[cursor : cursor + take]
+        cursor += len(chunk)
+        w_start = max(0.0, float(chunk[0].get("start", 0.0)))
+        w_end = max(w_start + 0.1, float(chunk[-1].get("end", w_start + 0.2)))
+        spans[sc_idx] = (w_start, min(total_dur, w_end))
+
+    # Reserva duração base para cenas sem diálogo (respeitando o mínimo de 0.5s)
+    silent_indices = [i for i in range(len(scenes)) if i not in spans]
+    raw_durs: dict[int, float] = {}
+    if not silent_indices:
+        # Todas as cenas têm diálogo: corta nos pontos médios entre falas consecutivas
+        for pos, sc_idx in enumerate(dialogue_indices):
+            s_prev = 0.0 if pos == 0 else (spans[dialogue_indices[pos - 1]][1] + spans[sc_idx][0]) / 2.0
+            s_next = (
+                total_dur
+                if pos == len(dialogue_indices) - 1
+                else (spans[sc_idx][1] + spans[dialogue_indices[pos + 1]][0]) / 2.0
+            )
+            raw_durs[sc_idx] = max(0.5, s_next - s_prev)
+    else:
+        for pos, sc_idx in enumerate(dialogue_indices):
+            w_start, w_end = spans[sc_idx]
+            pad_l = 0.15 if pos == 0 else 0.12
+            pad_r = 0.25 if pos == len(dialogue_indices) - 1 else 0.18
+            raw_durs[sc_idx] = max(0.5, (w_end - w_start) + pad_l + pad_r)
+        remaining = max(0.5 * len(silent_indices), total_dur - sum(raw_durs.values()))
+        silent_weights = [max(0.5, float(scenes[i]["target_duration_sec"])) for i in silent_indices]
+        w_sum = sum(silent_weights) or 1.0
+        for i, w in zip(silent_indices, silent_weights):
+            raw_durs[i] = max(0.5, remaining * (w / w_sum))
+
+    # Normaliza exatamente para total_dur sem deixar nenhuma cena < 0.5s
+    ordered = [raw_durs[i] for i in range(len(scenes))]
+    scale = total_dur / (sum(ordered) or 1.0)
+    targets = [round(max(0.5, d * scale), 3) for d in ordered]
+    drift = round(total_dur - sum(targets), 3)
+    targets[-1] = round(max(0.5, targets[-1] + drift), 3)
+    return targets
+
+
 def _plan_scene_reconciliation(
     scenes: list[dict[str, Any]],
     *,
     master_audio_dur: float | None,
     scene_audio_dir: Path | None,
     max_hold_sec: float,
-) -> list[dict[str, Any]]:
+    words: list[dict[str, Any]] | None = None,
+    dialogue_token_counts: dict[str, int] | None = None,
+) -> tuple[list[dict[str, Any]], str]:
     raw_targets: list[float] = []
     sc_audio_paths: list[Path | None] = []
     for sc in scenes:
@@ -690,13 +784,21 @@ def _plan_scene_reconciliation(
         else:
             raw_targets.append(max(0.5, float(sc["target_duration_sec"])))
 
-    # Quando há áudio mestre único, distribui proporcionalmente para nunca cortar o diálogo
+    timing_mode = "scene_audio" if any(a is not None for a in sc_audio_paths) else "script_duration"
     if master_audio_dur and master_audio_dur > 0 and all(a is None for a in sc_audio_paths):
-        total_raw = sum(raw_targets) or 1.0
-        scale = master_audio_dur / total_raw
-        targets = [round(t * scale, 3) for t in raw_targets]
-        drift = round(master_audio_dur - sum(targets), 3)
-        targets[-1] = round(max(0.5, targets[-1] + drift), 3)
+        aligned: list[float] | None = None
+        if words and dialogue_token_counts:
+            aligned = _align_scene_durations_from_words(scenes, dialogue_token_counts, words, master_audio_dur)
+        if aligned is not None:
+            targets = aligned
+            timing_mode = "word_timestamps"
+        else:
+            total_raw = sum(raw_targets) or 1.0
+            scale = master_audio_dur / total_raw
+            targets = [round(t * scale, 3) for t in raw_targets]
+            drift = round(master_audio_dur - sum(targets), 3)
+            targets[-1] = round(max(0.5, targets[-1] + drift), 3)
+            timing_mode = "proportional_script"
     else:
         targets = [round(t, 3) for t in raw_targets]
 
@@ -734,7 +836,16 @@ def _plan_scene_reconciliation(
                 "continuity_mode": sc["continuity_mode"],
             }
         )
-    return plan
+    return plan, timing_mode
+
+
+def _load_words_input(words_path: Path | None, srt_path: Path | None) -> list[dict[str, Any]]:
+    if words_path:
+        wdata = load_json(words_path.resolve())
+        return list(wdata.get("words", wdata if isinstance(wdata, list) else []))
+    if srt_path:
+        return parse_srt(srt_path.resolve().read_text(encoding="utf-8"))
+    return []
 
 
 def assemble_episode(
@@ -746,6 +857,8 @@ def assemble_episode(
     words_path: Path | None = None,
     srt_path: Path | None = None,
     max_hold_sec: float = 1.5,
+    preset: str = "medium",
+    use_cache: bool = True,
     dry_run: bool = False,
     allow_partial: bool = False,
     skip_qa: bool = False,
@@ -771,17 +884,26 @@ def assemble_episode(
             raise FileNotFoundError(f"Áudio mestre não encontrado: {audio_path}")
         master_audio_dur = float(probe_media(audio_path).get("duration_sec") or 0.0)
 
-    recon_plan = _plan_scene_reconciliation(
+    words = _load_words_input(words_path, srt_path)
+    dialogue_counts = _load_scene_dialogue_token_counts(manifest) if words else {}
+
+    recon_plan, timing_mode = _plan_scene_reconciliation(
         active_scenes,
         master_audio_dur=master_audio_dur,
         scene_audio_dir=scene_audio_dir.resolve() if scene_audio_dir else None,
         max_hold_sec=max_hold_sec,
+        words=words,
+        dialogue_token_counts=dialogue_counts,
     )
     total_dur = round(sum(p["target_duration_sec"] for p in recon_plan), 3)
     width = int(manifest["width"])
     height = int(manifest["height"])
     fps = int(manifest["fps"])
     target_lufs = float(manifest["target_lufs"])
+    has_captions = bool(words)
+    video_encode_mode = "single_final_with_captions" if has_captions else "copy_no_captions"
+    inter_preset = "ultrafast" if has_captions else preset
+    inter_crf = "15" if has_captions else "20"
 
     result: dict[str, Any] = {
         "title": manifest["title"],
@@ -792,6 +914,10 @@ def assemble_episode(
         "fps": fps,
         "target_lufs": target_lufs,
         "total_duration_sec": total_dur,
+        "timing_mode": timing_mode,
+        "video_encode_mode": video_encode_mode,
+        "video_preset": preset,
+        "cache_hits": 0,
         "missing_scenes": missing,
         "scenes": recon_plan,
         "dry_run": dry_run,
@@ -804,6 +930,9 @@ def assemble_episode(
         raise RuntimeError("FFmpeg não encontrado.")
 
     base_dir = manifest_path.parent
+    cache_dir = base_dir / "cache_clips"
+    if use_cache:
+        cache_dir.mkdir(parents=True, exist_ok=True)
     out_mp4 = out_mp4.resolve()
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
 
@@ -811,50 +940,60 @@ def assemble_episode(
         tmp = Path(tmpdir)
         norm_clips: list[Path] = []
         scene_plan_clips: list[dict[str, Any]] = []
-        for idx, item in enumerate(recon_plan):
+        cache_hits = 0
+        for idx, (sc_raw, item) in enumerate(zip(active_scenes, recon_plan)):
             src = Path(str(item["clip_path"]))
-            dst = tmp / f"clip_{idx:03d}.mp4"
             target_dur = float(item["target_duration_sec"])
-            vf_parts = [
-                f"scale={width}:{height}:force_original_aspect_ratio=increase",
-                f"crop={width}:{height}",
-                "setsar=1",
-                f"fps={fps}",
-            ]
-            if item["delta_sec"] > 0.04:
-                vf_parts.append(f"tpad=stop_mode=clone:stop_duration={item['delta_sec'] + 0.15:.3f}")
-            vf_parts.append("format=yuv420p")
-            run_cmd(
-                [
-                    ffmpeg,
-                    "-y",
-                    "-i",
-                    str(src),
-                    "-an",
-                    "-vf",
-                    ",".join(vf_parts),
-                    "-t",
-                    f"{target_dur:.3f}",
-                    "-c:v",
-                    "libx264",
-                    "-profile:v",
-                    "high",
-                    "-preset",
-                    "medium",
-                    "-crf",
-                    "20",
-                    "-color_range",
-                    "tv",
-                    "-color_primaries",
-                    "bt709",
-                    "-color_trc",
-                    "bt709",
-                    "-colorspace",
-                    "bt709",
-                    str(dst),
-                ],
-                check=True,
-            )
+            src_hash = sc_raw.get("clip_sha256") or compute_sha256(src)
+            cache_key = hashlib.sha256(
+                f"{src_hash}|{width}|{height}|{fps}|{target_dur:.3f}|{item['delta_sec']:.3f}|{inter_preset}|{inter_crf}".encode(
+                    "utf-8"
+                )
+            ).hexdigest()[:16]
+            dst = (cache_dir / f"{item['scene_id']}_{cache_key}.mp4") if use_cache else (tmp / f"clip_{idx:03d}.mp4")
+            if use_cache and dst.is_file() and dst.stat().st_size > 0:
+                cache_hits += 1
+            else:
+                vf_parts = [
+                    f"scale={width}:{height}:force_original_aspect_ratio=increase",
+                    f"crop={width}:{height}",
+                    "setsar=1",
+                    f"fps={fps}",
+                ]
+                if item["delta_sec"] > 0.04:
+                    vf_parts.append(f"tpad=stop_mode=clone:stop_duration={item['delta_sec'] + 0.15:.3f}")
+                vf_parts.append("format=yuv420p")
+                run_cmd(
+                    [
+                        ffmpeg,
+                        "-y",
+                        "-i",
+                        str(src),
+                        "-an",
+                        "-vf",
+                        ",".join(vf_parts),
+                        "-t",
+                        f"{target_dur:.3f}",
+                        "-c:v",
+                        "libx264",
+                        "-profile:v",
+                        "high",
+                        "-preset",
+                        inter_preset,
+                        "-crf",
+                        inter_crf,
+                        "-color_range",
+                        "tv",
+                        "-color_primaries",
+                        "bt709",
+                        "-color_trc",
+                        "bt709",
+                        "-colorspace",
+                        "bt709",
+                        str(dst),
+                    ],
+                    check=True,
+                )
             norm_clips.append(dst)
             scene_plan_clips.append(
                 {
@@ -866,6 +1005,7 @@ def assemble_episode(
                     "first_frame_source": None,
                 }
             )
+        result["cache_hits"] = cache_hits
 
         concat_list = tmp / "concat.txt"
         concat_lines = [f"file '{p.as_posix().replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in norm_clips]
@@ -942,21 +1082,14 @@ def assemble_episode(
                 check=True,
             )
 
-        # Legendas ASS opcionais em até 2 linhas
+        # Legendas ASS opcionais em até 2 linhas (evita re-encode de vídeo quando ausentes)
         ass_path: Path | None = None
-        if words_path or srt_path:
-            if words_path:
-                wdata = load_json(words_path.resolve())
-                words = wdata.get("words", wdata if isinstance(wdata, list) else [])
-            else:
-                assert srt_path is not None
-                words = parse_srt(srt_path.resolve().read_text(encoding="utf-8"))
-            if words:
-                margin_v = int(round(height * (0.19 if height > width else 0.10)))
-                font_size = max(24, int(round(min(width, height) * 0.054)))
-                ass_text = build_ass_karaoke(words, width=width, height=height, font_size=font_size, margin_v=margin_v)
-                ass_path = tmp / "captions.ass"
-                ass_path.write_text(ass_text, encoding="utf-8")
+        if words:
+            margin_v = int(round(height * (0.19 if height > width else 0.10)))
+            font_size = max(24, int(round(min(width, height) * 0.054)))
+            ass_text = build_ass_karaoke(words, width=width, height=height, font_size=font_size, margin_v=margin_v)
+            ass_path = tmp / "captions.ass"
+            ass_path.write_text(ass_text, encoding="utf-8")
 
         final_cmd = [ffmpeg, "-y", "-i", str(video_only)]
         if mix_source is not None:
@@ -972,33 +1105,38 @@ def assemble_episode(
             final_cmd.extend(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"])
             af_filter = f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS"
 
+        final_cmd.extend(["-map", "0:v:0", "-map", "1:a:0"])
         if ass_path is not None:
-            final_cmd.extend(["-vf", build_ass_filter(ass_path)])
+            final_cmd.extend(
+                [
+                    "-vf",
+                    build_ass_filter(ass_path),
+                    "-c:v",
+                    "libx264",
+                    "-profile:v",
+                    "high",
+                    "-preset",
+                    preset,
+                    "-crf",
+                    "20",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-color_range",
+                    "tv",
+                    "-color_primaries",
+                    "bt709",
+                    "-color_trc",
+                    "bt709",
+                    "-colorspace",
+                    "bt709",
+                ]
+            )
+        else:
+            # Sem legendas: copia stream de vídeo já normalizado (corta 2º re-encode)
+            final_cmd.extend(["-c:v", "copy"])
 
         final_cmd.extend(
             [
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0",
-                "-c:v",
-                "libx264",
-                "-profile:v",
-                "high",
-                "-preset",
-                "medium",
-                "-crf",
-                "20",
-                "-pix_fmt",
-                "yuv420p",
-                "-color_range",
-                "tv",
-                "-color_primaries",
-                "bt709",
-                "-color_trc",
-                "bt709",
-                "-colorspace",
-                "bt709",
                 "-af",
                 af_filter,
                 "-c:a",
@@ -1084,6 +1222,13 @@ def main() -> int:
     p_asm.add_argument("--words", default=None, help="palavras.json opcional para legendas karaokê.")
     p_asm.add_argument("--srt", default=None, help="Arquivo .srt opcional para legendas karaokê.")
     p_asm.add_argument("--max-hold", type=float, default=1.5)
+    p_asm.add_argument(
+        "--preset",
+        choices=["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"],
+        default="medium",
+        help="Preset x264 do encode final (ex.: veryfast/fast para produção em série).",
+    )
+    p_asm.add_argument("--no-cache", action="store_true", help="Desativa reuso de clipes normalizados em cache_clips/.")
     p_asm.add_argument("--allow-partial", action="store_true")
     p_asm.add_argument("--dry-run", action="store_true")
     p_asm.add_argument("--skip-qa", action="store_true")
@@ -1132,6 +1277,8 @@ def main() -> int:
         words_path=Path(args.words) if args.words else None,
         srt_path=Path(args.srt) if args.srt else None,
         max_hold_sec=args.max_hold,
+        preset=args.preset,
+        use_cache=not args.no_cache,
         dry_run=args.dry_run,
         allow_partial=args.allow_partial,
         skip_qa=args.skip_qa,
