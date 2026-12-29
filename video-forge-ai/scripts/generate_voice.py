@@ -194,14 +194,16 @@ def try_transcribe_words_whisper(wav_path: Path) -> list[dict[str, float | str]]
                 continue
             start = float(getattr(w, "start", 0.0))
             end = max(start + 0.05, float(getattr(w, "end", start + 0.05)))
-            words.append(
-                {
-                    "text": tok,
-                    "start": round(start, 4),
-                    "end": round(end, 4),
-                    "duration": round(end - start, 4),
-                }
-            )
+            entry: dict[str, float | str] = {
+                "text": tok,
+                "start": round(start, 4),
+                "end": round(end, 4),
+                "duration": round(end - start, 4),
+            }
+            prob = getattr(w, "probability", None)
+            if isinstance(prob, (int, float)):
+                entry["probability"] = round(max(0.0, min(1.0, float(prob))), 4)
+            words.append(entry)
     return words or None
 
 
@@ -473,9 +475,15 @@ def main() -> int:
         help="Com ritmo_narracao, aplica prosódia 3.1 (reduz silêncios >700ms) após gerar voz.wav.",
     )
     parser.add_argument(
+        "--flow",
+        choices=["narration", "doc", "comic", "minidrama", "dialogue", "podcast"],
+        default="narration",
+        help="Fluxo de origem (padrão: narration). Prosódia 3.1 é bloqueada em minidrama/dialogue/podcast para preservar pausas dramáticas.",
+    )
+    parser.add_argument(
         "--tighten-pauses",
         action="store_true",
-        help="Executa pós-processo de prosódia (audio_rhythm.py) sobre voz.wav + palavras.json (respeita trava timing_source).",
+        help="Executa pós-processo de prosódia (audio_rhythm.py) sobre voz.wav + palavras.json (respeita trava timing_source e --flow).",
     )
     parser.add_argument(
         "--insecure-ssl",
@@ -617,12 +625,18 @@ def main() -> int:
         "text": text,
         "words": words,
     }
+    if timing_source == "faster_whisper":
+        probs = [float(w["probability"]) for w in words if isinstance(w.get("probability"), (int, float))]
+        if probs:
+            payload["whisper_avg_probability"] = round(sum(probs) / len(probs), 4)
+    if args.viral_preset != "off" or args.tighten_pauses:
+        payload["viral_preset"] = args.viral_preset
     words_json_path = out_dir / "palavras.json"
     save_json(words_json_path, payload)
     if args.tighten_pauses or args.viral_preset == "ritmo_narracao":
         from audio_rhythm import apply_prosody_to_narration
 
-        rhythm_report = apply_prosody_to_narration(wav_path, words_json_path, script_text=text)
+        rhythm_report = apply_prosody_to_narration(wav_path, words_json_path, script_text=text, flow=args.flow)
         save_json(out_dir / "rhythm_report.json", rhythm_report)
         if rhythm_report.get("applied"):
             print(

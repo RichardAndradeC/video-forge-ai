@@ -22,7 +22,7 @@ const STATS = [
   { value: '28', label: 'Scripts Python' },
   { value: '13', label: 'Skills (SKILL.md)' },
   { value: '7', label: 'Estilos · 11 Schemas' },
-  { value: '84', label: 'Testes (14 FFmpeg reais)' },
+  { value: '87', label: 'Testes (14 FFmpeg reais)' },
 ];
 
 const MODULES = [
@@ -74,12 +74,12 @@ const RECENT_CHANGES: Array<{
   {
     version: 'v2.9',
     scope: 'audio_rhythm.py · generate_voice.py',
-    summary: 'Prosódia Fase 2 (100% stdlib, opt-in via --tighten-pauses / --viral-preset ritmo_narracao): trava timing_source (bloqueia estimated_linear/ausente), detecção de fim de frase via roteiro, silêncios >700 ms → 450 ms (margem 50 ms, RMS <-40 dBFS, crossfade 12 ms), inserção rara <120 ms e shift_timeline() com clamp de SFX.',
+    summary: 'Prosódia Fase 2 (100% stdlib, opt-in via --tighten-pauses / --viral-preset ritmo_narracao): guarda de fluxo (bloqueia minidrama/dialogue/podcast), trava timing_source + confiança mínima faster_whisper (>=0,70 na média e nas fronteiras), detecção de fim de frase via roteiro, silêncios >700 ms → 450 ms (margem 50 ms, RMS <-40 dBFS, crossfade 12 ms), inserção rara <120 ms e shift_timeline() com clamp de SFX.',
   },
   {
     version: 'v2.9',
-    scope: 'viral_preset.py · render_comic_reel.py · build_audio.py',
-    summary: 'Novo preset opt-in ritmo_narracao e flag --j-cut-sec (0,25–0,40 s, só comic): atrasa o corte visual para next_start + j_sec mantendo áudio, legenda e duração total intactos, piso >=0,8 s na cena seguinte e whoosh deslocado junto ao corte (doc e minidrama fora do escopo).',
+    scope: 'viral_preset.py · generate_voice.py · render_comic_reel.py · build_audio.py',
+    summary: 'Novo preset opt-in ritmo_narracao, flag --j-cut-sec (0,25–0,40 s, só comic) e checagem cruzada de consistência de preset via palavras.json (aviso em stderr quando o preset diverge entre geração de voz, mix e render).',
   },
   {
     version: 'v2.8',
@@ -246,7 +246,7 @@ const SNIPPETS = {
     code: `cd video-forge-ai
 python3 -m unittest discover -s tests -v
 # Inclui 14 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto, minidrama, retencao_dinamica e ritmo_narracao)
-# Resultado atual: 84 testes (79 aprovados, 4 pulados sem Pillow/NumPy e 1 golden git 061483e sem .git no container)`,
+# Resultado atual: 87 testes (82 aprovados, 4 pulados sem Pillow/NumPy e 1 golden git 061483e sem .git no container)`,
   },
   comic: {
     label: 'Comic 2D + Podcast',

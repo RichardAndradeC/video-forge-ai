@@ -543,3 +543,31 @@ def build_ffmpeg_room_tone_filter_graph(
         f"afade=t=in:st=0:d={fd:.3f},afade=t=out:st={fade_out_st:.3f}:d={fd:.3f}[rt_bed];"
         f"[{speech_input_label}][rt_bed]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[{out_label}]"
     )
+
+
+def check_preset_consistency(words_payload: Any, active_preset: str, *, stage: str) -> list[str]:
+    """Detecta inconsistência entre o preset gravado em `palavras.json` e a etapa atual."""
+    if not isinstance(words_payload, dict):
+        return []
+    warnings: list[str] = []
+    active = (active_preset or "off").strip().lower()
+    stamped = str(words_payload.get("viral_preset") or "").strip().lower()
+    prosody_applied = bool((words_payload.get("rhythm_prosody") or {}).get("applied"))
+
+    if stamped and stamped != active and (stamped != "off" or active != "off"):
+        warnings.append(
+            f"Inconsistência de preset: palavras.json foi gerado com viral_preset={stamped!r}, "
+            f"mas {stage} está rodando com viral_preset={active!r}."
+        )
+    if active == "ritmo_narracao" and not prosody_applied:
+        warnings.append(
+            f"Inconsistência de preset: {stage} está usando 'ritmo_narracao', mas palavras.json "
+            "não possui prosódia 3.1 aplicada (rhythm_prosody.applied != true)."
+        )
+    if prosody_applied and active == "off":
+        warnings.append(
+            f"Inconsistência de preset: palavras.json já tem prosódia 3.1 aplicada, "
+            f"mas {stage} está rodando com viral_preset='off'."
+        )
+    return warnings
+

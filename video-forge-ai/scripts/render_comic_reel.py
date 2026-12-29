@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,7 @@ from common import (
     validate_against_schema,
 )
 from qa_check import run_media_qa
-from viral_preset import resolve_viral_preset, sync_scene_durations_from_words
+from viral_preset import check_preset_consistency, resolve_viral_preset, sync_scene_durations_from_words
 
 
 def build_zoompan_expr(motion: str, frames: int) -> tuple[str, str, str]:
@@ -344,6 +345,7 @@ def render_storyboard(
 
     if words_path and words_path.exists():
         wdata = load_json(words_path)
+        warnings.extend(check_preset_consistency(wdata, preset_cfg["name"], stage="render_comic_reel"))
         words = wdata.get("words", wdata if isinstance(wdata, list) else [])
         if words:
             scenes = sync_scene_durations_from_words(scenes, words, j_cut_sec=eff_j_cut)
@@ -549,6 +551,9 @@ def main() -> int:
         skip_qa=args.skip_qa,
         qa_report_out=Path(args.qa_report).resolve() if args.qa_report else None,
     )
+    for msg in result.get("warnings", []):
+        if str(msg).startswith("Inconsistência de preset:"):
+            print(f"[AVISO] {msg}", file=sys.stderr)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     qa = result.get("qa")
     if qa and not qa.get("passed") and not args.force:

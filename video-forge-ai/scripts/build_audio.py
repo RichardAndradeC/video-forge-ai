@@ -10,6 +10,7 @@ ganhos reais aplicados ao `mix_final.wav`.
 from __future__ import annotations
 
 import argparse
+import sys
 import wave
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ import numpy as np
 
 from common import build_two_pass_loudnorm_filter, configure_utf8, find_ffmpeg, load_json, run_cmd, save_json
 from viral_preset import (
+    check_preset_consistency,
     derive_cut_times_from_manifest,
     derive_cut_times_from_storyboard,
     derive_cut_times_from_word_gaps,
@@ -454,6 +456,11 @@ def main() -> int:
         if args.j_cut_sec is not None
         else float(preset_cfg.get("comic_j_cut_sec", 0.0))
     )
+    if args.words:
+        wp = Path(args.words).resolve()
+        if wp.is_file():
+            for msg in check_preset_consistency(load_json(wp), args.viral_preset, stage="build_audio"):
+                print(f"[AVISO] {msg}", file=sys.stderr)
     cut_times, flow = _derive_cli_cut_times(
         manifest_path=Path(args.manifest) if args.manifest else None,
         storyboard_path=Path(args.storyboard) if args.storyboard else None,

@@ -29,6 +29,8 @@ from typing import Any
 from common import configure_utf8, load_json, save_json
 
 ALLOWED_TIMING_SOURCES = {"word_boundary", "faster_whisper"}
+PROSODY_BLOCKED_FLOWS = {"minidrama", "dialogue", "podcast"}
+DEFAULT_MIN_WHISPER_PROB = 0.70
 _CLAUSE_PUNCT_RE = re.compile(r"[.!?;:][\"'”’)\]]*$")
 
 
@@ -528,6 +530,8 @@ def apply_prosody_to_narration(
     script_text: str | None = None,
     project_json_path: Path | None = None,
     out_project_json: Path | None = None,
+    flow: str = "narration",
+    min_whisper_prob: float = DEFAULT_MIN_WHISPER_PROB,
     max_gap_ms: float = 700.0,
     target_gap_ms: float = 450.0,
     min_clause_gap_ms: float = 120.0,
@@ -538,9 +542,26 @@ def apply_prosody_to_narration(
 ) -> dict[str, Any]:
     """Executa o pós-processo de prosódia (3.1) em `voz.wav` + `palavras.json`.
 
-    Trava dura: se `timing_source` não estiver em `ALLOWED_TIMING_SOURCES` (ex.:
-    `estimated_linear` ou campo ausente), preserva os arquivos intactos e retorna aviso.
+    Travas duras:
+    - Fluxos de diálogo (`minidrama`, `dialogue`, `podcast`) preservam pausas dramáticas.
+    - `timing_source` deve estar em `ALLOWED_TIMING_SOURCES`.
+    - `faster_whisper` exige confiança mínima (`min_whisper_prob`) no payload e nas fronteiras.
     """
+    flow_norm = (flow or "narration").strip().lower()
+    if flow_norm in PROSODY_BLOCKED_FLOWS:
+        return {
+            "applied": False,
+            "flow": flow_norm,
+            "timing_source": None,
+            "skipped_reason": f"blocked_flow:{flow_norm}",
+            "warning": (
+                f"Prosódia ignorada no fluxo {flow_norm!r} para preservar pausas dramáticas "
+                "e interpretação de diálogo (permitida apenas em narração contínua)."
+            ),
+            "edits": [],
+            "total_delta_sec": 0.0,
+        }
+
     wav_path = wav_path.resolve()
     words_json_path = words_json_path.resolve()
     payload = load_json(words_json_path)
@@ -569,6 +590,44 @@ def apply_prosody_to_narration(
         }
 
     words = list(payload.get("words") or [])
+    if timing_source == "faster_whisper":
+        word_probs = [
+            float(w["probability"])
+            for w in words
+            if isinstance(w, dict) and isinstance(w.get("probability"), (int, float))
+        ]
+        avg_meta = payload.get("whisper_avg_probability")
+        if word_probs:
+            avg_prob = sum(word_probs) / len(word_probs)
+        elif isinstance(avg_meta, (int, float)):
+            avg_prob = float(avg_meta)
+        else:
+            return {
+                "applied": False,
+                "timing_source": timing_source,
+                "skipped_reason": "missing_whisper_confidence",
+                "warning": (
+                    "Prosódia ignorada: timing_source='faster_whisper' sem metadado de confiança "
+                    "(probability / whisper_avg_probability). Regenere com generate_voice.py atualizado "
+                    "ou use word_boundary."
+                ),
+                "edits": [],
+                "total_delta_sec": 0.0,
+            }
+        if avg_prob < float(min_whisper_prob):
+            return {
+                "applied": False,
+                "timing_source": timing_source,
+                "whisper_avg_probability": round(avg_prob, 4),
+                "skipped_reason": f"low_whisper_confidence:{avg_prob:.3f}<{float(min_whisper_prob):.2f}",
+                "warning": (
+                    f"Prosódia ignorada: confiança média do faster_whisper ({avg_prob:.3f}) "
+                    f"abaixo do limite mínimo ({float(min_whisper_prob):.2f})."
+                ),
+                "edits": [],
+                "total_delta_sec": 0.0,
+            }
+
     eff_script = script_text if script_text is not None else payload.get("text")
     metrics_before = measure_word_gaps(words, eff_script)
     samples, sr, ch = read_pcm16_wav(wav_path)
@@ -588,6 +647,29 @@ def apply_prosody_to_narration(
         max_silence_dbfs=max_silence_dbfs,
         crossfade_ms=crossfade_ms,
     )
+
+    if timing_source == "faster_whisper" and planned:
+        filtered_planned: list[dict[str, Any]] = []
+        threshold = float(min_whisper_prob)
+        for ed in planned:
+            idx = int(ed.get("word_index", -1))
+            left_p = words[idx].get("probability") if 0 <= idx < len(words) and isinstance(words[idx], dict) else None
+            right_p = words[idx + 1].get("probability") if 0 <= idx + 1 < len(words) and isinstance(words[idx + 1], dict) else None
+            low_left = isinstance(left_p, (int, float)) and float(left_p) < threshold
+            low_right = isinstance(right_p, (int, float)) and float(right_p) < threshold
+            if low_left or low_right:
+                skipped.append(
+                    {
+                        "kind": str(ed.get("kind", "cut_silence")),
+                        "word_index": idx,
+                        "reason": "low_word_confidence",
+                        "left_probability": left_p,
+                        "right_probability": right_p,
+                    }
+                )
+            else:
+                filtered_planned.append(ed)
+        planned = filtered_planned
 
     if not planned:
         return {
@@ -687,6 +769,8 @@ def main() -> int:
     parser.add_argument("--out-words", default=None, help="palavras.json de saída (padrão: sobrescreve --words).")
     parser.add_argument("--out-project", default=None, help="project.json de saída (padrão: sobrescreve --project).")
     parser.add_argument("--report", default=None, help="Salva relatório JSON com edições e métricas.")
+    parser.add_argument("--flow", choices=["narration", "doc", "comic", "minidrama", "dialogue", "podcast"], default="narration")
+    parser.add_argument("--min-whisper-prob", type=float, default=DEFAULT_MIN_WHISPER_PROB)
     parser.add_argument("--max-gap-ms", type=float, default=700.0)
     parser.add_argument("--target-gap-ms", type=float, default=450.0)
     parser.add_argument("--min-clause-gap-ms", type=float, default=120.0)
@@ -717,6 +801,8 @@ def main() -> int:
         script_text=script_text,
         project_json_path=Path(args.project) if args.project else None,
         out_project_json=Path(args.out_project) if args.out_project else None,
+        flow=args.flow,
+        min_whisper_prob=args.min_whisper_prob,
         max_gap_ms=args.max_gap_ms,
         target_gap_ms=args.target_gap_ms,
         min_clause_gap_ms=args.min_clause_gap_ms,

@@ -2281,6 +2281,160 @@ class TestAudioRhythmFase2(unittest.TestCase):
             self.assertEqual(res["j_cut_sec"], 0.3)
             self.assertTrue(res["qa"]["passed"], f"QA falhou: {res['qa']['checks']}")
 
+    def test_prosody_flow_guard_blocks_dialogue_minidrama_podcast(self) -> None:
+        import audio_rhythm
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            wav = tmp / "voz.wav"
+            self._write_tone_and_gaps_wav(wav, [(0.6, 0.15, 330), (1.0, 0.0, 0), (0.6, 0.15, 440)])
+            raw_before = wav.read_bytes()
+            wp = tmp / "palavras.json"
+            common.save_json(
+                wp,
+                {
+                    "timing_source": "word_boundary",
+                    "text": "Espera. Agora.",
+                    "words": [
+                        {"text": "Espera", "start": 0.0, "end": 0.6},
+                        {"text": "Agora", "start": 1.6, "end": 2.2},
+                    ],
+                },
+            )
+            for blocked in ("minidrama", "dialogue", "podcast"):
+                rep = audio_rhythm.apply_prosody_to_narration(wav, wp, flow=blocked)
+                self.assertFalse(rep["applied"])
+                self.assertEqual(rep["skipped_reason"], f"blocked_flow:{blocked}")
+                self.assertIn("warning", rep)
+                self.assertEqual(rep["total_delta_sec"], 0.0)
+                self.assertEqual(wav.read_bytes(), raw_before)
+
+    def test_faster_whisper_confidence_gate_missing_low_and_per_word(self) -> None:
+        import audio_rhythm
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            wav = tmp / "voz.wav"
+            self._write_tone_and_gaps_wav(
+                wav,
+                [(0.5, 0.15, 330), (0.9, 0.0, 0), (0.5, 0.15, 392), (0.9, 0.0, 0), (0.5, 0.15, 440)],
+            )
+            raw_before = wav.read_bytes()
+
+            # 1) Sem metadado de confiança -> bloqueado
+            wp_missing = tmp / "missing.json"
+            common.save_json(
+                wp_missing,
+                {
+                    "timing_source": "faster_whisper",
+                    "text": "Um. Dois. Três.",
+                    "words": [
+                        {"text": "Um", "start": 0.0, "end": 0.5},
+                        {"text": "Dois", "start": 1.4, "end": 1.9},
+                        {"text": "Três", "start": 2.8, "end": 3.3},
+                    ],
+                },
+            )
+            rep_missing = audio_rhythm.apply_prosody_to_narration(wav, wp_missing)
+            self.assertFalse(rep_missing["applied"])
+            self.assertEqual(rep_missing["skipped_reason"], "missing_whisper_confidence")
+            self.assertEqual(wav.read_bytes(), raw_before)
+
+            # 2) Média abaixo de 0.70 -> bloqueado
+            wp_low = tmp / "low.json"
+            common.save_json(
+                wp_low,
+                {
+                    "timing_source": "faster_whisper",
+                    "text": "Um. Dois. Três.",
+                    "words": [
+                        {"text": "Um", "start": 0.0, "end": 0.5, "probability": 0.55},
+                        {"text": "Dois", "start": 1.4, "end": 1.9, "probability": 0.60},
+                        {"text": "Três", "start": 2.8, "end": 3.3, "probability": 0.62},
+                    ],
+                },
+            )
+            rep_low = audio_rhythm.apply_prosody_to_narration(wav, wp_low)
+            self.assertFalse(rep_low["applied"])
+            self.assertTrue(rep_low["skipped_reason"].startswith("low_whisper_confidence:"))
+            self.assertEqual(wav.read_bytes(), raw_before)
+
+            # 3) Média >= 0.70 com uma fronteira baixa -> pula só a fronteira baixa
+            wp_mixed = tmp / "mixed.json"
+            common.save_json(
+                wp_mixed,
+                {
+                    "timing_source": "faster_whisper",
+                    "text": "Um. Dois. Três.",
+                    "words": [
+                        {"text": "Um", "start": 0.0, "end": 0.5, "probability": 0.50},
+                        {"text": "Dois", "start": 1.4, "end": 1.9, "probability": 0.95},
+                        {"text": "Três", "start": 2.8, "end": 3.3, "probability": 0.92},
+                    ],
+                },
+            )
+            rep_mixed = audio_rhythm.apply_prosody_to_narration(
+                wav,
+                wp_mixed,
+                out_wav=tmp / "mixed_out.wav",
+                out_words_json=tmp / "mixed_out.json",
+            )
+            self.assertTrue(rep_mixed["applied"])
+            self.assertEqual(rep_mixed["cuts_count"], 1)
+            self.assertEqual(rep_mixed["edits"][0]["word_index"], 1)
+            self.assertTrue(any(s.get("reason") == "low_word_confidence" and s.get("word_index") == 0 for s in rep_mixed["skipped_edits"]))
+
+    def test_cross_stage_preset_consistency_warnings(self) -> None:
+        import viral_preset
+
+        # Mismatch retencao_dinamica -> ritmo_narracao sem prosódia
+        w1 = viral_preset.check_preset_consistency(
+            {"viral_preset": "retencao_dinamica"},
+            "ritmo_narracao",
+            stage="render_comic_reel",
+        )
+        self.assertEqual(len(w1), 2)
+        self.assertTrue(any("retencao_dinamica" in m and "ritmo_narracao" in m for m in w1))
+        self.assertTrue(any("prosódia 3.1" in m for m in w1))
+
+        # ritmo_narracao sem rhythm_prosody.applied
+        w2 = viral_preset.check_preset_consistency(
+            {"timing_source": "word_boundary"},
+            "ritmo_narracao",
+            stage="build_audio",
+        )
+        self.assertEqual(len(w2), 1)
+        self.assertIn("build_audio", w2[0])
+
+        # Prosódia aplicada com etapa rodando off
+        w3 = viral_preset.check_preset_consistency(
+            {"viral_preset": "ritmo_narracao", "rhythm_prosody": {"applied": True}},
+            "off",
+            stage="render_comic_reel",
+        )
+        self.assertEqual(len(w3), 2)
+
+        # Alinhado ritmo_narracao + prosódia -> limpo
+        self.assertEqual(
+            viral_preset.check_preset_consistency(
+                {"viral_preset": "ritmo_narracao", "rhythm_prosody": {"applied": True}},
+                "ritmo_narracao",
+                stage="render_comic_reel",
+            ),
+            [],
+        )
+
+        # Legado off + off -> limpo
+        self.assertEqual(
+            viral_preset.check_preset_consistency(
+                {"timing_source": "word_boundary"},
+                "off",
+                stage="build_audio",
+            ),
+            [],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
+
