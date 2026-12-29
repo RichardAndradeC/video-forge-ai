@@ -35,6 +35,7 @@ def build_comic_cover_ass(
     comic_caption: str = "",
     onomatopoeia: str = "",
     is_static_cover: bool = False,
+    fast_hook: bool = False,
 ) -> str:
     """Gera script ASS com título comic bold itálico + selo/onomatopeia opcionais."""
     primary = hex_to_ass_bgr(primary_hex)
@@ -64,7 +65,8 @@ def build_comic_cover_ass(
     )
 
     events: list[str] = []
-    end_t = format_ass_time(duration_sec)
+    eff_dur = min(float(duration_sec), 2.2) if fast_hook else float(duration_sec)
+    end_t = format_ass_time(eff_dur)
     top_clean = escape_ass_text(line_top).upper()
     acc_clean = escape_ass_text(line_accent).upper()
 
@@ -74,6 +76,16 @@ def build_comic_cover_ass(
             events.append(f"Dialogue: 2,0:00:00.00,{end_t},CoverTop,,0,0,0,,{{\\fax-0.12}}{top_clean}")
         if acc_clean:
             events.append(f"Dialogue: 2,0:00:00.00,{end_t},CoverAccent,,0,0,0,,{{\\fax-0.12\\frz-2}}{acc_clean}")
+    elif fast_hook:
+        # Overlay ágil de gancho: entra com punch nos primeiros 0,8s e sai até 2,2s sem travar a cena
+        if top_clean:
+            events.append(
+                f"Dialogue: 2,0:00:00.00,{end_t},CoverTop,,0,0,0,,{{\\fad(30,140)\\fax-0.12\\fscx78\\fscy78\\t(0,140,\\fscx106\\fscy106)\\t(140,260,\\fscx100\\fscy100)}}{top_clean}"
+            )
+        if acc_clean:
+            events.append(
+                f"Dialogue: 2,0:00:00.06,{end_t},CoverAccent,,0,0,0,,{{\\fad(40,140)\\fax-0.12\\frz-2\\fscx74\\fscy74\\t(0,150,\\fscx108\\fscy108)\\t(150,280,\\fscx102\\fscy102)}}{acc_clean}"
+            )
     else:
         if top_clean:
             events.append(

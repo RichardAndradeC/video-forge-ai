@@ -17,6 +17,12 @@ from typing import Any
 import numpy as np
 
 from common import build_two_pass_loudnorm_filter, configure_utf8, find_ffmpeg, load_json, run_cmd, save_json
+from viral_preset import (
+    derive_cut_times_from_manifest,
+    derive_cut_times_from_storyboard,
+    plan_auto_sfx,
+    resolve_viral_preset,
+)
 
 SAMPLE_RATE = 48_000
 
@@ -191,6 +197,35 @@ def apply_ducking(bed: np.ndarray, voice: np.ndarray, depth_db: float = -7.0) ->
     return (bed * gain).astype(np.float32)
 
 
+def build_room_tone_pink(
+    total_len: int,
+    *,
+    target_dbfs: float = -50.0,
+    fade_sec: float = 0.3,
+    seed: int = 99,
+) -> np.ndarray:
+    """Sintetiza room tone rosa filtrado (80–1200 Hz) contínuo para áudio sem cama musical."""
+    if total_len <= 0:
+        return np.zeros(0, dtype=np.float32)
+    rng = np.random.default_rng(seed)
+    white = rng.normal(0.0, 1.0, size=total_len).astype(np.float32)
+    freqs = np.fft.rfftfreq(total_len, d=1.0 / SAMPLE_RATE)
+    spec = np.fft.rfft(white)
+    pink_scale = 1.0 / np.sqrt(np.maximum(freqs, 20.0))
+    band = (freqs >= 80.0) & (freqs <= 1200.0)
+    room = np.fft.irfft(spec * pink_scale * band, n=total_len).astype(np.float32)
+    rms = float(np.sqrt(np.mean(room**2))) if room.size else 0.0
+    if rms > 1e-8:
+        room = room * ((10.0 ** (target_dbfs / 20.0)) / rms)
+    fade_n = min(total_len // 3, int(round(max(0.0, fade_sec) * SAMPLE_RATE)))
+    if fade_n > 0:
+        ramp = np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
+        room[:fade_n] *= ramp
+        room[-fade_n:] *= ramp[::-1]
+    assert np.isfinite(room).all(), "room tone contém NaN/Inf!"
+    return room.astype(np.float32)
+
+
 def mix_project_audio(
     voice_wav: Path,
     out_dir: Path,
@@ -201,7 +236,15 @@ def mix_project_audio(
     max_tp: float = -1.0,
     bpm: float = 92.0,
     bed_dbfs: float = -37.5,
+    viral_preset: str = "off",
+    cut_times: list[float] | None = None,
+    tension_window: tuple[float, float] | list[float] | None = None,
+    use_bed: bool = True,
+    flow: str = "generic",
 ) -> dict[str, Any]:
+    preset_cfg = resolve_viral_preset(viral_preset, flow=flow)
+    is_viral = preset_cfg["name"] != "off"
+
     voice = _read_wav_mono(voice_wav)
     voice = _fft_bandpass(voice, SAMPLE_RATE, 75.0, 11500.0)
     voice_rms = float(np.sqrt(np.mean(voice**2))) if voice.size else 0.0
@@ -215,18 +258,46 @@ def mix_project_audio(
     n_voice = min(len(voice), total_len)
     voice_buf[:n_voice] = voice[:n_voice]
 
-    bed = build_music_bed(total_dur, target_samples=total_len, bpm=bpm)
-    if len(bed) < total_len:
-        bed = np.pad(bed, (0, total_len - len(bed)))
-    elif len(bed) > total_len:
-        bed = bed[:total_len]
-    bed_rms = float(np.sqrt(np.mean(bed**2))) if bed.size else 1.0
-    bed_gain = (10.0 ** (bed_dbfs / 20.0)) / max(bed_rms, 1e-6)
-    bed_ducked = apply_ducking(bed * bed_gain, voice_buf, depth_db=-6.5)
+    room_tone_applied = False
+    tw_tuple = (
+        (float(tension_window[0]), float(tension_window[1]))
+        if tension_window and len(tension_window) >= 2
+        else None
+    )
+    if use_bed:
+        bed = build_music_bed(total_dur, target_samples=total_len, bpm=bpm, tension_window=tw_tuple)
+        if len(bed) < total_len:
+            bed = np.pad(bed, (0, total_len - len(bed)))
+        elif len(bed) > total_len:
+            bed = bed[:total_len]
+        bed_rms = float(np.sqrt(np.mean(bed**2))) if bed.size else 1.0
+        bed_gain = (10.0 ** (bed_dbfs / 20.0)) / max(bed_rms, 1e-6)
+        bed_ducked = apply_ducking(bed * bed_gain, voice_buf, depth_db=-6.5)
+    elif is_viral and preset_cfg["room_tone"]:
+        bed_ducked = build_room_tone_pink(
+            total_len,
+            target_dbfs=float(preset_cfg["room_tone_dbfs"]),
+            fade_sec=float(preset_cfg["room_tone_fade_sec"]),
+        )
+        room_tone_applied = True
+    else:
+        bed_ducked = np.zeros(total_len, dtype=np.float32)
+
+    if is_viral and preset_cfg["auto_sfx"]:
+        events_to_mix = plan_auto_sfx(
+            cut_times=cut_times,
+            manual_events=sfx_events,
+            tension_window=tension_window,
+            duration_sec=total_dur,
+            include_hook=True,
+            suppress_radius_sec=0.3,
+        )
+    else:
+        events_to_mix = list(sfx_events or [])
 
     sfx_bus = np.zeros(total_len, dtype=np.float32)
     applied_events: list[dict[str, Any]] = []
-    for idx, ev in enumerate(sfx_events or []):
+    for idx, ev in enumerate(events_to_mix):
         kind = str(ev.get("type", "click"))
         at_sec = float(ev.get("time", ev.get("at_sec", 0.0)))
         gain_db = float(ev.get("gain_db", -23.0))
@@ -235,15 +306,16 @@ def mix_project_audio(
         i1 = min(total_len, i0 + len(clip))
         if i1 > i0:
             sfx_bus[i0:i1] += clip[: i1 - i0]
-            applied_events.append(
-                {
-                    "index": idx,
-                    "type": kind,
-                    "time_sec": round(at_sec, 3),
-                    "gain_db": round(gain_db, 2),
-                    "note": ev.get("note", ""),
-                }
-            )
+            ev_out: dict[str, Any] = {
+                "index": idx,
+                "type": kind,
+                "time_sec": round(at_sec, 3),
+                "gain_db": round(gain_db, 2),
+                "note": ev.get("note", ""),
+            }
+            if is_viral:
+                ev_out["source"] = str(ev.get("source", "manual"))
+            applied_events.append(ev_out)
 
     mix_pre = voice_buf + bed_ducked + sfx_bus
     assert np.isfinite(mix_pre).all(), "mix_pre contém NaN ou Inf!"
@@ -279,7 +351,7 @@ def mix_project_audio(
     else:
         _write_wav_stereo(final_path, mix_pre)
 
-    sfx_map = {
+    sfx_map: dict[str, Any] = {
         "target_lufs": target_lufs,
         "max_true_peak_db": max_tp,
         "duration_sec": round(total_dur, 3),
@@ -287,8 +359,39 @@ def mix_project_audio(
         "events_count": len(applied_events),
         "events": applied_events,
     }
+    if is_viral:
+        sfx_map["viral_preset"] = preset_cfg["name"]
+        sfx_map["room_tone_applied"] = room_tone_applied
     save_json(out_dir / "sfx_map.json", sfx_map)
     return sfx_map
+
+
+def _derive_cli_cut_times(
+    *,
+    manifest_path: Path | None,
+    storyboard_path: Path | None,
+    project: dict[str, Any],
+    words_path: Path | None,
+) -> tuple[list[float], str]:
+    if manifest_path:
+        manifest = load_json(manifest_path.resolve())
+        scenes = manifest.get("scenes", [])
+        return derive_cut_times_from_manifest(scenes, only_location_change=True), "minidrama"
+    if storyboard_path:
+        sb = load_json(storyboard_path.resolve())
+        return derive_cut_times_from_storyboard(sb.get("scenes", [])), "comic"
+    if isinstance(project.get("scenes"), list) and project["scenes"]:
+        return derive_cut_times_from_storyboard(project["scenes"]), "doc"
+    if words_path and words_path.exists():
+        wdata = load_json(words_path.resolve())
+        words = wdata.get("words", wdata if isinstance(wdata, list) else [])
+        gaps: list[float] = []
+        for idx in range(1, len(words)):
+            gap = float(words[idx].get("start", 0.0)) - float(words[idx - 1].get("end", 0.0))
+            if gap >= 0.45:
+                gaps.append(round((float(words[idx - 1].get("end", 0.0)) + float(words[idx].get("start", 0.0))) / 2.0, 3))
+        return gaps, "doc"
+    return [], "generic"
 
 
 def main() -> int:
@@ -297,6 +400,10 @@ def main() -> int:
     parser.add_argument("--voice", required=True, help="Arquivo voz.wav.")
     parser.add_argument("--words", help="palavras.json (opcional).")
     parser.add_argument("--project", help="project.json contendo sfx_events e target_lufs.")
+    parser.add_argument("--manifest", default=None, help="minidrama_manifest.json opcional para SFX só em troca de ambiente.")
+    parser.add_argument("--storyboard", default=None, help="comic_storyboard.json opcional para tempos de corte.")
+    parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica"], default="off")
+    parser.add_argument("--no-bed", action="store_true", help="Desativa cama musical (com preset, aplica room tone -50 dBFS).")
     parser.add_argument("--out", default="work/audio", help="Diretório de saída.")
     parser.add_argument("--target-lufs", type=float, default=None)
     args = parser.parse_args()
@@ -304,6 +411,13 @@ def main() -> int:
     project: dict[str, Any] = load_json(Path(args.project).resolve()) if args.project else {}
     target_lufs = args.target_lufs if args.target_lufs is not None else float(project.get("target_lufs", -14.0))
     bed_cfg = project.get("audio_bed", {})
+    use_bed = not args.no_bed and bed_cfg.get("enabled", True) is not False
+    cut_times, flow = _derive_cli_cut_times(
+        manifest_path=Path(args.manifest) if args.manifest else None,
+        storyboard_path=Path(args.storyboard) if args.storyboard else None,
+        project=project,
+        words_path=Path(args.words) if args.words else None,
+    )
     sfx_map = mix_project_audio(
         Path(args.voice).resolve(),
         Path(args.out).resolve(),
@@ -312,6 +426,11 @@ def main() -> int:
         target_lufs=target_lufs,
         bpm=float(bed_cfg.get("bpm", 92.0)),
         bed_dbfs=float(bed_cfg.get("rms_dbfs", -37.5)),
+        viral_preset=args.viral_preset,
+        cut_times=cut_times,
+        tension_window=project.get("tension_window"),
+        use_bed=use_bed,
+        flow=flow,
     )
     print(f"[OK] mix_final.wav + sfx_map.json ({sfx_map['events_count']} eventos, alvo {target_lufs} LUFS).")
     return 0

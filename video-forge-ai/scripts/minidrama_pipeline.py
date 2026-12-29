@@ -49,6 +49,13 @@ from common import (
     validate_against_schema,
 )
 from qa_check import run_media_qa
+from viral_preset import (
+    build_ffmpeg_room_tone_filter_graph,
+    build_hook_zoom_filter,
+    derive_cut_times_from_manifest,
+    plan_auto_sfx,
+    resolve_viral_preset,
+)
 
 SUPPORTED_VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".webm")
 SUPPORTED_AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".flac", ".ogg")
@@ -965,11 +972,16 @@ def assemble_episode(
     width: int | None = None,
     height: int | None = None,
     workers: int | None = None,
+    viral_preset: str = "off",
+    no_bed: bool = False,
     use_cache: bool = True,
     dry_run: bool = False,
     allow_partial: bool = False,
     skip_qa: bool = False,
 ) -> dict[str, Any]:
+    preset_cfg = resolve_viral_preset(viral_preset, flow="minidrama")
+    is_viral = preset_cfg["name"] != "off"
+
     manifest_path = manifest_path.resolve()
     manifest = load_json(manifest_path)
     errors = validate_against_schema(manifest, "minidrama_manifest.schema.json")
@@ -1019,6 +1031,27 @@ def assemble_episode(
     scene_workers = max(1, min(max_workers, len(recon_plan)))
     scene_crf = "20"
 
+    # SFX no Minidrama: somente em troca de ambiente/location_id + gancho inicial, nunca entre falas na mesma cena.
+    sfx_plan: list[dict[str, Any]] = []
+    if is_viral and preset_cfg["auto_sfx"]:
+        loc_cuts = derive_cut_times_from_manifest(
+            [
+                {
+                    "location_id": sc.get("location_id", ""),
+                    "target_duration_sec": plan_item["target_duration_sec"],
+                }
+                for sc, plan_item in zip(active_scenes, recon_plan)
+            ],
+            only_location_change=True,
+        )
+        sfx_plan = plan_auto_sfx(
+            cut_times=loc_cuts,
+            manual_events=[],
+            duration_sec=total_dur,
+            include_hook=True,
+            suppress_radius_sec=0.3,
+        )
+
     result: dict[str, Any] = {
         "title": manifest["title"],
         "episode": manifest["episode"],
@@ -1032,6 +1065,10 @@ def assemble_episode(
         "timing_mode": timing_mode,
         "video_encode_mode": video_encode_mode,
         "video_preset": preset,
+        "viral_preset": preset_cfg["name"],
+        "hook_fx": bool(is_viral and preset_cfg["hook_punch"]),
+        "room_tone_applied": False,
+        "auto_sfx_plan": sfx_plan,
         "workers_used": scene_workers,
         "loudnorm_skipped": False,
         "cache_hits": 0,
@@ -1062,8 +1099,25 @@ def assemble_episode(
             width=eff_width,
             height=eff_height,
             font_size=font_size,
+            primary_hex=preset_cfg["primary_hex"] if is_viral else "#F4F0E8",
+            highlight_hex=preset_cfg["highlight_hex"] if is_viral else "#E5D64B",
+            outline_hex=preset_cfg["outline_hex"] if is_viral else "#16181C",
             margin_v=margin_v,
+            kinetic=bool(preset_cfg["kinetic_captions"]),
+            power_word_hex=preset_cfg["power_word_hex"],
         )
+
+    hook_zoom_vf = (
+        build_hook_zoom_filter(
+            eff_width,
+            eff_height,
+            fps=fps,
+            zoom_max=float(preset_cfg["hook_zoom_max"]),
+            duration_sec=float(preset_cfg["hook_duration_sec"]),
+        )
+        if (is_viral and preset_cfg["hook_punch"])
+        else ""
+    )
 
     with tempfile.TemporaryDirectory(prefix="vf_minidrama_") as tmpdir:
         tmp = Path(tmpdir)
@@ -1076,8 +1130,10 @@ def assemble_episode(
             cursor += target_dur
             ass_hash = hashlib.sha256(scene_ass_text.encode("utf-8")).hexdigest()[:12] if scene_ass_text else ""
             src_hash = sc_raw.get("clip_sha256") or compute_sha256(src)
+            scene_hook_vf = hook_zoom_vf if idx == 0 else ""
+            hook_tag = f"|{hashlib.sha256(scene_hook_vf.encode('utf-8')).hexdigest()[:8]}" if scene_hook_vf else ""
             cache_key = hashlib.sha256(
-                f"{src_hash}|{eff_width}|{eff_height}|{fps}|{target_dur:.3f}|{item['delta_sec']:.3f}|{preset}|{scene_crf}|{ass_hash}".encode(
+                f"{src_hash}|{eff_width}|{eff_height}|{fps}|{target_dur:.3f}|{item['delta_sec']:.3f}|{preset}|{scene_crf}|{ass_hash}{hook_tag}".encode(
                     "utf-8"
                 )
             ).hexdigest()[:16]
@@ -1094,6 +1150,7 @@ def assemble_episode(
                     "target_dur": target_dur,
                     "delta_sec": float(item["delta_sec"]),
                     "scene_ass_path": scene_ass_path,
+                    "hook_vf": scene_hook_vf,
                     "item": item,
                 }
             )
@@ -1108,6 +1165,8 @@ def assemble_episode(
                 "setsar=1",
                 f"fps={fps}",
             ]
+            if job["hook_vf"]:
+                vf_parts.append(job["hook_vf"])
             if job["delta_sec"] > 0.04:
                 vf_parts.append(f"tpad=stop_mode=clone:stop_duration={job['delta_sec'] + 0.15:.3f}")
             if job["scene_ass_path"] is not None:
@@ -1202,9 +1261,12 @@ def assemble_episode(
 
         # Prepara áudio (mestre único, concat por cena ou trilha silenciosa de fallback)
         mix_source: Path | None = None
+        dry_audio_only = False
         if audio_path is not None:
             mix_source = audio_path
+            dry_audio_only = bool(no_bed)
         elif any(item["scene_audio_path"] for item in recon_plan):
+            dry_audio_only = True
             aud_parts: list[Path] = []
             for idx, item in enumerate(recon_plan):
                 a_dst = tmp / f"aud_{idx:03d}.wav"
@@ -1253,6 +1315,84 @@ def assemble_episode(
                 [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(aud_list), "-c", "copy", str(mix_source)],
                 check=True,
             )
+
+        # Em áudio seco (sem cama musical), aplica room tone -50 dBFS (e SFX nas trocas de location_id se NumPy existir)
+        if mix_source is not None and is_viral and dry_audio_only and preset_cfg["room_tone"]:
+            rt_source = tmp / "audio_room_tone.wav"
+            fc = build_ffmpeg_room_tone_filter_graph(
+                "0:a",
+                duration_sec=total_dur,
+                target_dbfs=float(preset_cfg["room_tone_dbfs"]),
+                fade_sec=float(preset_cfg["room_tone_fade_sec"]),
+                out_label="a_rt",
+            )
+            run_cmd(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-i",
+                    str(mix_source),
+                    "-filter_complex",
+                    fc,
+                    "-map",
+                    "[a_rt]",
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(rt_source),
+                ],
+                check=True,
+            )
+            mix_source = rt_source
+            result["room_tone_applied"] = True
+
+            if sfx_plan:
+                try:
+                    import build_audio as ba  # type: ignore
+                    import numpy as np  # type: ignore
+
+                    sr = ba.SAMPLE_RATE
+                    n_total = int(round(total_dur * sr))
+                    bus = np.zeros(n_total, dtype=np.float32)
+                    for idx_ev, ev in enumerate(sfx_plan):
+                        clip = ba.synthesize_sfx(str(ev["type"]), seed=700 + idx_ev) * (
+                            10.0 ** (float(ev.get("gain_db", -24.0)) / 20.0)
+                        )
+                        i0 = max(0, int(round(float(ev["time"]) * sr)))
+                        i1 = min(n_total, i0 + len(clip))
+                        if i1 > i0:
+                            bus[i0:i1] += clip[: i1 - i0]
+                    sfx_wav = tmp / "auto_sfx.wav"
+                    ba._write_wav_stereo(sfx_wav, bus)
+                    mix_sfx = tmp / "audio_rt_sfx.wav"
+                    run_cmd(
+                        [
+                            ffmpeg,
+                            "-y",
+                            "-i",
+                            str(mix_source),
+                            "-i",
+                            str(sfx_wav),
+                            "-filter_complex",
+                            "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a_out]",
+                            "-map",
+                            "[a_out]",
+                            "-ar",
+                            "48000",
+                            "-ac",
+                            "2",
+                            "-c:a",
+                            "pcm_s16le",
+                            str(mix_sfx),
+                        ],
+                        check=True,
+                    )
+                    mix_source = mix_sfx
+                except ImportError:
+                    pass
 
         # Mux final sempre com `-c:v copy` (legendas já foram queimadas por cena)
         final_cmd = [ffmpeg, "-y", "-i", str(video_only)]
@@ -1396,6 +1536,17 @@ def main() -> int:
         default=None,
         help="Número de encodes de cena em paralelo (1–4; padrão automático limitado a 4).",
     )
+    p_asm.add_argument(
+        "--viral-preset",
+        choices=["off", "retencao_dinamica"],
+        default="off",
+        help="Preset opcional de retenção dinâmica (padrão: off).",
+    )
+    p_asm.add_argument(
+        "--no-bed",
+        action="store_true",
+        help="Indica áudio mestre seco sem cama musical (permite room tone -50 dBFS com --viral-preset).",
+    )
     p_asm.add_argument("--no-cache", action="store_true", help="Desativa reuso de clipes normalizados em cache_clips/.")
     p_asm.add_argument("--allow-partial", action="store_true")
     p_asm.add_argument("--dry-run", action="store_true")
@@ -1449,6 +1600,8 @@ def main() -> int:
         width=args.width,
         height=args.height,
         workers=args.workers,
+        viral_preset=args.viral_preset,
+        no_bed=args.no_bed,
         use_cache=not args.no_cache,
         dry_run=args.dry_run,
         allow_partial=args.allow_partial,

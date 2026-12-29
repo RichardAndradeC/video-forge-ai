@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ass_captions import format_ass_time, hex_to_ass_bgr
+from ass_captions import build_ass_karaoke, format_ass_time, hex_to_ass_bgr
 from build_comic_cover import build_comic_cover_ass, escape_ass_text
 from common import (
     build_ass_filter,
@@ -30,6 +30,7 @@ from common import (
     validate_against_schema,
 )
 from qa_check import run_media_qa
+from viral_preset import resolve_viral_preset
 
 
 def sync_scene_durations_from_words(
@@ -101,6 +102,7 @@ def build_scene_overlay_ass(
     palette: dict[str, str],
     is_cover_scene: bool = False,
     cover_cfg: dict[str, Any] | None = None,
+    fast_hook: bool = False,
 ) -> str:
     """Constrói ASS da cena com título de capa (na cena 1), selo comic e onomatopeia."""
     dur = float(scene.get("duration_sec", 3.5))
@@ -109,18 +111,20 @@ def build_scene_overlay_ass(
     ink_hex = palette.get("ink_hex", "#141416")
 
     if is_cover_scene and cover_cfg:
+        max_cov = 2.2 if fast_hook else float(cover_cfg.get("duration_sec", 2.4))
         return build_comic_cover_ass(
             cover_cfg["line_top"],
             cover_cfg["line_accent"],
             width=width,
             height=height,
-            duration_sec=min(dur, float(cover_cfg.get("duration_sec", 2.4))),
+            duration_sec=min(dur, max_cov),
             margin_top_px=int(cover_cfg.get("margin_top_px", 230)),
             primary_hex=primary_hex,
             accent_hex=accent_hex,
             ink_hex=ink_hex,
             comic_caption=scene.get("comic_caption", ""),
             onomatopoeia=scene.get("onomatopoeia", ""),
+            fast_hook=fast_hook,
         )
 
     primary = hex_to_ass_bgr(primary_hex)
@@ -183,11 +187,17 @@ def render_scene_clip(
     fps: int,
     cover_cfg: dict[str, Any] | None = None,
     has_libass: bool = True,
+    fast_hook: bool = False,
+    extra_ass_dialogues: list[str] | None = None,
+    extra_ass_style: str | None = None,
 ) -> str:
     """Renderiza uma cena individual em MP4 H.264 yuv420p bt709. Retorna o modo usado."""
     dur = float(scene["duration_sec"])
     frames = max(1, int(round(dur * fps)))
-    z_expr, x_expr, y_expr = build_zoompan_expr(scene.get("camera_motion", "zoom_in"), frames)
+    motion = str(scene.get("camera_motion", "zoom_in"))
+    if fast_hook and idx == 0 and motion == "hold_breathe":
+        motion = "zoom_in"
+    z_expr, x_expr, y_expr = build_zoompan_expr(motion, frames)
 
     bg_path = _resolve_media(scene.get("bg_layer"), base_dir)
     fg_path = _resolve_media(scene.get("fg_layer"), base_dir)
@@ -203,7 +213,12 @@ def render_scene_clip(
             palette=palette,
             is_cover_scene=(idx == 0),
             cover_cfg=cover_cfg,
+            fast_hook=bool(fast_hook and idx == 0),
         )
+        if extra_ass_style and extra_ass_dialogues:
+            if "[Events]" in ass_txt:
+                ass_txt = ass_txt.replace("[Events]", f"{extra_ass_style}\n\n[Events]", 1)
+            ass_txt = ass_txt.rstrip("\n") + "\n" + "\n".join(extra_ass_dialogues) + "\n"
         ass_path.write_text(ass_txt, encoding="utf-8")
         ass_filter = "," + build_ass_filter(ass_path)
 
@@ -296,6 +311,44 @@ def detect_libass(ffmpeg: str) -> bool:
     return " ass " in (proc.stdout or "")
 
 
+def _slice_dialogues_for_window(full_ass: str, start_sec: float, dur_sec: float, style_name: str = "Karaoke") -> tuple[str | None, list[str]]:
+    import re
+
+    style_line: str | None = None
+    dialogues: list[str] = []
+    time_re = re.compile(r"^(\d+):(\d{2}):(\d{2})\.(\d{2})$")
+
+    def _to_sec(s: str) -> float:
+        m = time_re.match(s.strip())
+        if not m:
+            return 0.0
+        h, mm, ss, cs = (int(x) for x in m.groups())
+        return h * 3600 + mm * 60 + ss + cs / 100.0
+
+    end_sec = start_sec + dur_sec
+    for raw in full_ass.splitlines():
+        if raw.startswith("Style: Default,"):
+            style_line = raw.replace("Style: Default,", f"Style: {style_name},", 1)
+        elif raw.startswith("Dialogue:"):
+            _, rest = raw.split(":", 1)
+            fields = rest.lstrip().split(",", 9)
+            if len(fields) < 10:
+                continue
+            ev_s = _to_sec(fields[1])
+            ev_e = _to_sec(fields[2])
+            if ev_e <= start_sec + 0.005 or ev_s >= end_sec - 0.005:
+                continue
+            ns = max(0.0, ev_s - start_sec)
+            ne = min(dur_sec, ev_e - start_sec)
+            if ne - ns < 0.01:
+                continue
+            fields[1] = format_ass_time(ns)
+            fields[2] = format_ass_time(ne)
+            fields[3] = style_name
+            dialogues.append(f"Dialogue: {','.join(fields)}")
+    return style_line, dialogues
+
+
 def render_storyboard(
     storyboard_path: Path,
     out_mp4: Path,
@@ -303,10 +356,14 @@ def render_storyboard(
     audio_path: Path | None = None,
     words_path: Path | None = None,
     cover_out: Path | None = None,
+    viral_preset: str = "off",
     dry_run: bool = False,
     skip_qa: bool = False,
     qa_report_out: Path | None = None,
 ) -> dict[str, Any]:
+    preset_cfg = resolve_viral_preset(viral_preset, flow="comic")
+    is_viral = preset_cfg["name"] != "off"
+
     sb = load_json(storyboard_path)
     errors = validate_against_schema(sb, "comic_storyboard.schema.json")
     if errors:
@@ -317,6 +374,7 @@ def render_storyboard(
     fps = int(sb.get("fps", 30))
     scenes = list(sb["scenes"])
     warnings: list[str] = []
+    words: list[dict[str, Any]] = []
 
     if words_path and words_path.exists():
         wdata = load_json(words_path)
@@ -329,12 +387,13 @@ def render_storyboard(
     base_dir = storyboard_path.parent
     palette = sb["art_direction"]["palette"]
 
-    plan = {
+    plan: dict[str, Any] = {
         "project_id": sb["project_id"],
         "width": width,
         "height": height,
         "fps": fps,
         "total_duration_sec": total_dur,
+        "viral_preset": preset_cfg["name"],
         "scenes": [
             {
                 "id": s["id"],
@@ -360,12 +419,36 @@ def render_storyboard(
     has_libass = detect_libass(ffmpeg)
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
 
+    full_karaoke_ass = ""
+    if is_viral and preset_cfg["kinetic_captions"] and words and has_libass:
+        mv = int(round(height * (0.19 if height > width else 0.10)))
+        fs = max(24, int(round(min(width, height) * 0.054)))
+        full_karaoke_ass = build_ass_karaoke(
+            words,
+            width=width,
+            height=height,
+            font_size=fs,
+            primary_hex=preset_cfg["primary_hex"],
+            highlight_hex=preset_cfg["highlight_hex"],
+            outline_hex=preset_cfg["outline_hex"],
+            margin_v=mv,
+            kinetic=True,
+            power_word_hex=preset_cfg["power_word_hex"],
+        )
+
     with tempfile.TemporaryDirectory(prefix="vf_comic_") as tmpdir:
         tmp = Path(tmpdir)
         list_lines: list[str] = []
         used_modes: list[str] = []
+        cursor_sec = 0.0
         for idx, sc in enumerate(scenes):
             part = tmp / f"scene_{idx:03d}.mp4"
+            sc_dur = float(sc["duration_sec"])
+            extra_style: str | None = None
+            extra_dialogues: list[str] = []
+            if full_karaoke_ass:
+                extra_style, extra_dialogues = _slice_dialogues_for_window(full_karaoke_ass, cursor_sec, sc_dur)
+            cursor_sec += sc_dur
             mode = render_scene_clip(
                 ffmpeg,
                 sc,
@@ -378,6 +461,9 @@ def render_storyboard(
                 fps=fps,
                 cover_cfg=sb.get("cover"),
                 has_libass=has_libass,
+                fast_hook=bool(is_viral and preset_cfg["comic_cover_overlay"]),
+                extra_ass_style=extra_style,
+                extra_ass_dialogues=extra_dialogues,
             )
             used_modes.append(mode)
             esc = part.as_posix().replace("'", "'\\''")
@@ -474,6 +560,7 @@ def main() -> int:
     parser.add_argument("--audio", default=None, help="Áudio mixado opcional (.wav/.mp3).")
     parser.add_argument("--words", default=None, help="palavras.json opcional para derivar durações das cenas (áudio primeiro).")
     parser.add_argument("--cover-out", default=None, help="Exporta PNG da capa extraída do frame inicial.")
+    parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica"], default="off")
     parser.add_argument("--dry-run", action="store_true", help="Mostra o plano de cenas sem renderizar.")
     parser.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
     parser.add_argument("--force", action="store_true", help="Permite exit code 0 mesmo se o QA reprovar (apenas rascunho).")
@@ -486,6 +573,7 @@ def main() -> int:
         audio_path=Path(args.audio).resolve() if args.audio else None,
         words_path=Path(args.words).resolve() if args.words else None,
         cover_out=Path(args.cover_out).resolve() if args.cover_out else None,
+        viral_preset=args.viral_preset,
         dry_run=args.dry_run,
         skip_qa=args.skip_qa,
         qa_report_out=Path(args.qa_report).resolve() if args.qa_report else None,

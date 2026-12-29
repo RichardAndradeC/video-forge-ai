@@ -31,6 +31,7 @@ from common import (
     validate_against_schema,
 )
 from qa_check import run_media_qa
+from viral_preset import build_ffmpeg_room_tone_filter_graph, resolve_viral_preset
 
 HOOK_TOKENS = (
     "por que",
@@ -338,8 +339,11 @@ def render_tight_vertical_cut(
     width: int = 1080,
     height: int = 1920,
     target_lufs: float = -14.0,
+    viral_preset: str = "off",
 ) -> Path:
     """Concatena apenas os segmentos com fala útil e converte para 9:16 BT.709."""
+    preset_cfg = resolve_viral_preset(viral_preset, flow="podcast")
+    is_viral = preset_cfg["name"] != "off"
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
         raise RuntimeError("FFmpeg não encontrado.")
@@ -414,13 +418,53 @@ def render_tight_vertical_cut(
             ],
             check=True,
         )
-        ln_filter = build_two_pass_loudnorm_filter(raw_concat, target_lufs=target_lufs, true_peak=-1.0, lra=9.0)
+        audio_source = raw_concat
+        if is_viral and preset_cfg["room_tone"]:
+            raw_dur = float(probe_media(raw_concat).get("duration_sec") or 0.0)
+            if raw_dur >= 0.6:
+                rt_concat = tmp / "raw_concat_rt.mp4"
+                fc = build_ffmpeg_room_tone_filter_graph(
+                    "0:a",
+                    duration_sec=raw_dur,
+                    target_dbfs=float(preset_cfg["room_tone_dbfs"]),
+                    fade_sec=float(preset_cfg["room_tone_fade_sec"]),
+                    out_label="a_rt",
+                )
+                run_cmd(
+                    [
+                        ffmpeg,
+                        "-y",
+                        "-i",
+                        str(raw_concat),
+                        "-filter_complex",
+                        fc,
+                        "-map",
+                        "0:v",
+                        "-map",
+                        "[a_rt]",
+                        "-c:v",
+                        "copy",
+                        "-c:a",
+                        "aac",
+                        "-b:a",
+                        "192k",
+                        "-ar",
+                        "48000",
+                        "-ac",
+                        "2",
+                        str(rt_concat),
+                    ],
+                    check=True,
+                )
+                audio_source = rt_concat
+
+        ln_filter = build_two_pass_loudnorm_filter(audio_source, target_lufs=target_lufs, true_peak=-1.0, lra=9.0)
         run_cmd(
             [
                 ffmpeg,
                 "-y",
                 "-i",
-                str(raw_concat),
+                str(audio_source),
                 "-af",
                 ln_filter,
                 "-c:v",
@@ -462,6 +506,7 @@ def main() -> int:
     p_cut.add_argument("--edl", required=True)
     p_cut.add_argument("--out", required=True)
     p_cut.add_argument("--focus-x", type=float, default=0.5)
+    p_cut.add_argument("--viral-preset", choices=["off", "retencao_dinamica"], default="off")
     p_cut.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
     p_cut.add_argument("--force", action="store_true", help="Permite exit code 0 mesmo se o QA reprovar (apenas rascunho).")
     p_cut.add_argument("--qa-report", default=None, help="Salva relatório JSON do QA neste caminho.")
@@ -507,6 +552,7 @@ def main() -> int:
         edl_data.get("keep_segments", []),
         Path(args.out).resolve(),
         focus_x=args.focus_x,
+        viral_preset=args.viral_preset,
     )
     print(f"[OK] Corte vertical sem silêncios salvo em: {out_file}")
     if not args.skip_qa:

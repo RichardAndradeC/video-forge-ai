@@ -19,10 +19,10 @@ import {
 import { useState } from 'react';
 
 const STATS = [
-  { value: '26', label: 'Scripts Python' },
+  { value: '27', label: 'Scripts Python' },
   { value: '13', label: 'Skills (SKILL.md)' },
   { value: '7', label: 'Estilos · 11 Schemas' },
-  { value: '66', label: 'Testes (10 FFmpeg reais)' },
+  { value: '74', label: 'Testes (12 FFmpeg reais)' },
 ];
 
 const MODULES = [
@@ -64,13 +64,33 @@ const MODULES = [
   },
 ];
 
-type ChangeVersion = 'all' | 'v2.7' | 'v2.6' | 'v2.5' | 'v2.4' | 'v2.3' | 'v2.2' | 'v2.1';
+type ChangeVersion = 'all' | 'v2.8' | 'v2.7' | 'v2.6' | 'v2.5' | 'v2.4' | 'v2.3' | 'v2.2' | 'v2.1';
 
 const RECENT_CHANGES: Array<{
   version: Exclude<ChangeVersion, 'all'>;
   scope: string;
   summary: string;
 }> = [
+  {
+    version: 'v2.8',
+    scope: 'viral_preset.py · retencao_dinamica',
+    summary: 'Preset opt-in --viral-preset retencao_dinamica (padrão off idêntico ao legado) com lista editável de power words PT-BR e regras de SFX por fluxo.',
+  },
+  {
+    version: 'v2.8',
+    scope: 'ass_captions.py',
+    summary: 'Legenda cinética (pop 92%→103%→100% + \\kf, 2 linhas, margin_v=380), paleta branco/#FFE135 e até 1 power word (#FF6B6B) por bloco (CAIXA ALTA, número \\d ou lista PT).',
+  },
+  {
+    version: 'v2.8',
+    scope: 'build_audio.py · podcast_cutter.py',
+    summary: 'SFX automático nos cortes (whoosh -24 dB) e viradas/gancho (sub_hit -20 dB) com supressão ±0,3 s sobre manuais, origem auto/manual em sfx_map.json e room tone rosa -50 dBFS apenas sem cama musical.',
+  },
+  {
+    version: 'v2.8',
+    scope: 'render_comic_reel.py · minidrama_pipeline.py',
+    summary: 'Capa comic como overlay sobre cena 1 já em movimento (punch 0,8 s → saída 2,2 s, narração em 0,1 s e --cover-out), punch-in 1.00→1.06 (zoompan d=1) em minidrama/doc e SFX apenas em troca de location_id.',
+  },
   {
     version: 'v2.7',
     scope: 'minidrama_pipeline.py',
@@ -215,8 +235,8 @@ const SNIPPETS = {
     label: 'Testes & QA',
     code: `cd video-forge-ai
 python3 -m unittest discover -s tests -v
-# Inclui 10 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto e minidrama)
-# Resultado atual: 66 testes (63 aprovados, 3 pulados sem Pillow/NumPy neste container)`,
+# Inclui 12 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto, minidrama e retencao_dinamica)
+# Resultado atual: 74 testes (70 aprovados, 4 pulados sem Pillow/NumPy neste container)`,
   },
   comic: {
     label: 'Comic 2D + Podcast',
@@ -271,7 +291,7 @@ export default function App() {
         <header className="border-b-2 border-[#29292B] pb-8">
           <div className="flex flex-wrap items-center gap-3 text-xs font-mono uppercase tracking-[0.16em] text-[#29292B]/70">
             <span className="inline-flex items-center gap-1.5 border border-[#29292B] bg-[#E5D64B] px-2.5 py-1 font-bold text-[#29292B]">
-              <Sparkles className="h-3.5 w-3.5" /> v2.7.0 · MIT
+              <Sparkles className="h-3.5 w-3.5" /> v2.8.0 · MIT
             </span>
             <span className="inline-flex items-center gap-1.5">
               <FolderGit2 className="h-3.5 w-3.5" /> /video-forge-ai
@@ -343,7 +363,7 @@ export default function App() {
               Correções e melhorias recentes
             </h2>
             <div className="flex flex-wrap gap-1.5 font-mono text-xs">
-              {(['all', 'v2.7', 'v2.6', 'v2.5', 'v2.4', 'v2.3', 'v2.2', 'v2.1'] as const).map((ver) => (
+              {(['all', 'v2.8', 'v2.7', 'v2.6', 'v2.5', 'v2.4', 'v2.3', 'v2.2', 'v2.1'] as const).map((ver) => (
                 <button
                   key={ver}
                   type="button"

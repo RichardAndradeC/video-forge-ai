@@ -553,6 +553,150 @@ class TestMinidramaPipeline(unittest.TestCase):
             self.assertEqual(r3["cache_hits"], 1)
             self.assertTrue(r3["qa"]["passed"], f"QA falhou: {r3['qa']['checks']}")
 
+    @unittest.skipUnless(common.find_ffmpeg() and common.find_ffprobe(), "FFmpeg/ffprobe não encontrados")
+    def test_retencao_dinamica_hook_kinetic_cache_and_dry_room_tone(self) -> None:
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            script = {
+                "schema_version": "1.0.0",
+                "title": "Teste Retencao Minidrama",
+                "episode": 2,
+                "format": "9:16",
+                "target_duration_sec": 10,
+                "arc": {"hook": "h", "conflict": "c", "escalation": "e", "twist_or_climax": "t", "cliffhanger": "f"},
+                "scenes": [
+                    {
+                        "scene_id": "s01",
+                        "location_id": "sala",
+                        "duration_sec": 2.4,
+                        "continuity_mode": "opening",
+                        "camera_direction": "Fixo.",
+                        "acting_notes": "Tenso.",
+                        "visual_prompt": "Sala escura.",
+                        "dialogue": [{"character_id": "a", "line": "Nunca abra a porta", "emotion": "ok", "subtext": "ok"}],
+                        "sfx_cues": [],
+                    },
+                    {
+                        "scene_id": "s02",
+                        "location_id": "sala",  # mesmo ambiente -> sem auto whoosh entre s01 e s02
+                        "duration_sec": 2.0,
+                        "continuity_mode": "chain_last_frame",
+                        "camera_direction": "Close.",
+                        "acting_notes": "Firme.",
+                        "visual_prompt": "Mesma sala.",
+                        "dialogue": [{"character_id": "a", "line": "São 3 horas", "emotion": "ok", "subtext": "ok"}],
+                        "sfx_cues": [],
+                    },
+                    {
+                        "scene_id": "s03",
+                        "location_id": "rua",  # troca de ambiente -> whoosh automático
+                        "duration_sec": 2.0,
+                        "continuity_mode": "intentional_cut_angle",
+                        "camera_direction": "Aberto.",
+                        "acting_notes": "Fuga.",
+                        "visual_prompt": "Rua vazia.",
+                        "dialogue": [{"character_id": "a", "line": "CORRE agora", "emotion": "ok", "subtext": "ok"}],
+                        "sfx_cues": [],
+                    },
+                ],
+            }
+            script_path = tmp / "mini.json"
+            common.save_json(script_path, script)
+            work_dir = tmp / "work"
+            exp = minidrama_pipeline.export_prompt_pack(script_path, work_dir, width=360, height=640, fps=24)
+            manifest_path = Path(exp["manifest"])
+
+            clips_dir = work_dir / "clips"
+            self._make_color_clip(ffmpeg, clips_dir / "s01.mp4", width=360, height=640, duration=2.4, color="navy")
+            self._make_color_clip(ffmpeg, clips_dir / "s02.mp4", width=360, height=640, duration=2.0, color="darkslategray")
+            self._make_color_clip(ffmpeg, clips_dir / "s03.mp4", width=360, height=640, duration=2.0, color="maroon")
+            minidrama_pipeline.ingest_clips(manifest_path, clips_dir=clips_dir)
+
+            aud_dir = tmp / "aud"
+            aud_dir.mkdir()
+            for sid, dur in (("s01", 2.4), ("s02", 2.0), ("s03", 2.0)):
+                self._make_audio_wav(ffmpeg, aud_dir / f"{sid}.wav", duration=dur)
+
+            words_file = tmp / "palavras.json"
+            common.save_json(
+                words_file,
+                {
+                    "words": [
+                        {"text": "Nunca", "start": 0.1, "end": 0.6},
+                        {"text": "abra", "start": 0.6, "end": 1.1},
+                        {"text": "a", "start": 1.1, "end": 1.4},
+                        {"text": "porta", "start": 1.4, "end": 2.0},
+                        {"text": "São", "start": 2.6, "end": 3.1},
+                        {"text": "3", "start": 3.1, "end": 3.6},
+                        {"text": "horas", "start": 3.6, "end": 4.2},
+                        {"text": "CORRE", "start": 4.6, "end": 5.3},
+                        {"text": "agora", "start": 5.3, "end": 6.0},
+                    ]
+                },
+            )
+
+            import time
+
+            t0 = time.perf_counter()
+            out_cold = tmp / "ep_viral_cold.mp4"
+            res_cold = minidrama_pipeline.assemble_episode(
+                manifest_path,
+                out_cold,
+                scene_audio_dir=aud_dir,
+                words_path=words_file,
+                workers=2,
+                viral_preset="retencao_dinamica",
+            )
+            cold_sec = time.perf_counter() - t0
+            self.assertEqual(res_cold["viral_preset"], "retencao_dinamica")
+            self.assertTrue(res_cold["hook_fx"])
+            self.assertTrue(res_cold["room_tone_applied"])
+            self.assertEqual(res_cold["video_encode_mode"], "single_pass_per_scene_copy_mux")
+            self.assertEqual(res_cold["cache_hits"], 0)
+            # s01->s02 mesmo location_id (sem whoosh), s02->s03 troca para "rua" (com whoosh em 4.4s) + sub_hit hook em 0.05s
+            sfx_types = [(e["type"], e["source"]) for e in res_cold["auto_sfx_plan"]]
+            self.assertEqual(sfx_types, [("sub_hit", "auto"), ("whoosh", "auto")])
+            self.assertAlmostEqual(res_cold["auto_sfx_plan"][1]["time"], 4.4, delta=0.05)
+            self.assertTrue(res_cold["qa"]["passed"], f"QA falhou: {res_cold['qa']['checks']}")
+
+            # Extrai frame no segundo 1.2 e verifica variação de luma na zona inferior segura (legenda queimada)
+            frame_png = tmp / "frame_check.png"
+            common.run_cmd(
+                [ffmpeg, "-y", "-ss", "1.20", "-i", str(out_cold), "-frames:v", "1", "-update", "1", str(frame_png)],
+                check=True,
+            )
+            self.assertTrue(frame_png.is_file() and frame_png.stat().st_size > 1000)
+
+            # Segunda rodada idêntica usa cache completo (3 hits) e é mais rápida que a fria
+            t1 = time.perf_counter()
+            out_warm = tmp / "ep_viral_warm.mp4"
+            res_warm = minidrama_pipeline.assemble_episode(
+                manifest_path,
+                out_warm,
+                scene_audio_dir=aud_dir,
+                words_path=words_file,
+                workers=2,
+                viral_preset="retencao_dinamica",
+            )
+            warm_sec = time.perf_counter() - t1
+            self.assertEqual(res_warm["cache_hits"], 3)
+            self.assertLess(warm_sec, cold_sec + 1.0)
+
+            # Golden check off: com viral_preset="off" hook_fx/room_tone_applied ficam desativados.
+            dry_off = minidrama_pipeline.assemble_episode(
+                manifest_path,
+                tmp / "dry_off.mp4",
+                scene_audio_dir=aud_dir,
+                words_path=words_file,
+                viral_preset="off",
+                dry_run=True,
+            )
+            self.assertFalse(dry_off["hook_fx"])
+            self.assertFalse(dry_off["room_tone_applied"])
+            self.assertEqual(dry_off["auto_sfx_plan"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

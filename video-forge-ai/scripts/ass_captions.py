@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from common import build_ass_filter, configure_utf8, find_ffmpeg, load_json, run_cmd
+from viral_preset import KINETIC_POP_ASS_TAG, resolve_viral_preset, select_power_word_index
 
 
 def format_ass_time(seconds: float) -> str:
@@ -158,10 +159,14 @@ def build_ass_karaoke(
     max_duration_sec: float = 2.6,
     gap_break_sec: float = 0.45,
     margin_v: int = 380,
+    kinetic: bool = False,
+    power_word_hex: str = "#FF6B6B",
+    power_words: tuple[str, ...] | list[str] | set[str] | None = None,
 ) -> str:
     primary = hex_to_ass_bgr(primary_hex)
     secondary = hex_to_ass_bgr(highlight_hex)
     outline = hex_to_ass_bgr(outline_hex)
+    power_bgr = hex_to_ass_bgr(power_word_hex)
     chars_limit = max_chars_per_line if max_chars_per_line is not None else (22 if height > width else 38)
     header = "\n".join(
         [
@@ -198,6 +203,7 @@ def build_ass_karaoke(
             end = max(start + 0.05, raw_end)
 
         wrapped_lines = split_chunk_two_lines(chunk, max_chars_per_line=chars_limit)
+        pwr_idx = select_power_word_index([str(w["text"]) for w in chunk], power_words=power_words) if kinetic else None
         rendered_lines: list[str] = []
         prev_end = start
         global_idx = 0
@@ -212,11 +218,18 @@ def build_ass_karaoke(
                         karaoke_parts.append(f"{{\\k{gap_cs}}}")
                 dur_cs = max(5, int(round((w_end - w_start) * 100)))
                 safe_txt = str(w["text"]).replace("{", "").replace("}", "")
-                karaoke_parts.append(f"{{\\kf{dur_cs}}}{safe_txt}")
+                if kinetic and pwr_idx is not None and global_idx == pwr_idx:
+                    karaoke_parts.append(
+                        f"{{\\1c{power_bgr}&\\2c{power_bgr}&}}{{\\kf{dur_cs}}}{safe_txt}{{\\1c{primary}&\\2c{secondary}&}}"
+                    )
+                else:
+                    karaoke_parts.append(f"{{\\kf{dur_cs}}}{safe_txt}")
                 prev_end = w_end
                 global_idx += 1
             rendered_lines.append(" ".join(karaoke_parts))
         line_text = r"\N".join(rendered_lines)
+        if kinetic:
+            line_text = f"{KINETIC_POP_ASS_TAG}{line_text}"
         events.append(f"Dialogue: 0,{format_ass_time(start)},{format_ass_time(end)},Default,,0,0,0,,{line_text}")
     return header + "\n" + "\n".join(events) + "\n"
 
@@ -265,7 +278,10 @@ def main() -> int:
     parser.add_argument("input", help="palavras.json ou arquivo .srt.")
     parser.add_argument("--out-ass", required=True, help="Caminho do arquivo .ass de saída.")
     parser.add_argument("--format", choices=["9:16", "16:9"], default="9:16")
-    parser.add_argument("--highlight", default="#E5D64B")
+    parser.add_argument("--highlight", default=None)
+    parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica"], default="off")
+    parser.add_argument("--kinetic", action="store_true", help="Ativa pop de bloco e destaque pontual de power word.")
+    parser.add_argument("--power-hex", default=None, help="Cor hex da power word (ex.: #FF6B6B ou #7CFC9A).")
     parser.add_argument("--burn-video", default=None, help="MP4 opcional para queimar a legenda.")
     parser.add_argument("--out-video", default=None, help="MP4 de saída com legenda queimada.")
     args = parser.parse_args()
@@ -277,12 +293,29 @@ def main() -> int:
     else:
         words = parse_srt(inp.read_text(encoding="utf-8"))
 
+    preset_cfg = resolve_viral_preset(args.viral_preset, flow="doc")
+    is_kinetic = bool(args.kinetic or preset_cfg["kinetic_captions"])
+    primary_hex = preset_cfg["primary_hex"] if args.viral_preset != "off" else "#F4F0E8"
+    highlight_hex = args.highlight or preset_cfg["highlight_hex"]
+    outline_hex = preset_cfg["outline_hex"] if args.viral_preset != "off" else "#16181C"
+    power_hex = args.power_hex or preset_cfg["power_word_hex"]
+
     w, h, mv = (1080, 1920, 380) if args.format == "9:16" else (1920, 1080, 110)
-    ass_text = build_ass_karaoke(words, width=w, height=h, highlight_hex=args.highlight, margin_v=mv)
+    ass_text = build_ass_karaoke(
+        words,
+        width=w,
+        height=h,
+        primary_hex=primary_hex,
+        highlight_hex=highlight_hex,
+        outline_hex=outline_hex,
+        margin_v=mv,
+        kinetic=is_kinetic,
+        power_word_hex=power_hex,
+    )
     ass_path = Path(args.out_ass).resolve()
     ass_path.parent.mkdir(parents=True, exist_ok=True)
     ass_path.write_text(ass_text, encoding="utf-8")
-    print(f"[OK] Legenda ASS salva: {ass_path} ({len(words)} palavras).")
+    print(f"[OK] Legenda ASS salva: {ass_path} ({len(words)} palavras, kinetic={is_kinetic}).")
 
     if args.burn_video and args.out_video:
         burn_ass_into_video(Path(args.burn_video).resolve(), ass_path, Path(args.out_video).resolve())

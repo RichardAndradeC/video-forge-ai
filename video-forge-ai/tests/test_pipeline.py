@@ -1391,5 +1391,309 @@ class TestSchemaAndVoiceV26(unittest.TestCase):
             self.assertEqual(ssl_attempts["n"], 1)
 
 
+class TestViralPresetV28(unittest.TestCase):
+    def test_viral_preset_resolution_and_golden_off(self) -> None:
+        import viral_preset
+
+        p_off = viral_preset.resolve_viral_preset("off", flow="minidrama")
+        self.assertFalse(p_off["kinetic_captions"])
+        self.assertFalse(p_off["auto_sfx"])
+        self.assertFalse(p_off["hook_punch"])
+        self.assertFalse(p_off["room_tone"])
+        self.assertEqual(p_off["sfx_rule"], "none")
+
+        p_dyn_mini = viral_preset.resolve_viral_preset("retencao_dinamica", flow="minidrama")
+        self.assertTrue(p_dyn_mini["kinetic_captions"])
+        self.assertEqual(p_dyn_mini["sfx_rule"], "location_change_only")
+        self.assertLessEqual(p_dyn_mini["hook_zoom_max"], 1.07)
+
+        p_dyn_comic = viral_preset.resolve_viral_preset("retencao_dinamica", flow="comic")
+        self.assertEqual(p_dyn_comic["sfx_rule"], "scene_boundaries")
+        self.assertTrue(p_dyn_comic["comic_cover_overlay"])
+
+        self.assertRaises(ValueError, viral_preset.resolve_viral_preset, "invalido")
+
+        # Golden off: saída ASS padrão idêntica ao formato legado (sem pop nem override de cor)
+        words = [
+            {"text": "Segredo", "start": 0.0, "end": 0.5},
+            {"text": "10", "start": 0.5, "end": 1.0},
+            {"text": "FINAL", "start": 1.0, "end": 1.6},
+        ]
+        ass_off = ass_captions.build_ass_karaoke(words)
+        self.assertNotIn(r"\fscx92", ass_off)
+        self.assertNotIn(r"\1c", ass_off)
+        self.assertIn("Style: Default,Inter,58,&H00E8F0F4,&H004BD6E5,&H001C1816,", ass_off)
+        self.assertIn(",380,1", ass_off)
+
+    def test_kinetic_ass_captions_snapshot_safe_zone_and_power_word_limit(self) -> None:
+        words = [
+            {"text": "Nunca", "start": 0.0, "end": 0.45},
+            {"text": "pense", "start": 0.45, "end": 0.85},
+            {"text": "em", "start": 0.85, "end": 1.05},
+            {"text": "100%", "start": 1.05, "end": 1.55},
+            {"text": "AGORA", "start": 2.2, "end": 2.65},
+            {"text": "acabou", "start": 2.65, "end": 3.05},
+            {"text": "tudo", "start": 3.05, "end": 3.45},
+            {"text": "segredo", "start": 3.45, "end": 3.90},
+        ]
+        ass_txt = ass_captions.build_ass_karaoke(
+            words,
+            width=1080,
+            height=1920,
+            primary_hex="#FFFFFF",
+            highlight_hex="#FFE135",
+            outline_hex="#000000",
+            margin_v=380,
+            kinetic=True,
+            power_word_hex="#FF6B6B",
+        )
+        self.assertIn("WrapStyle: 2", ass_txt)
+        self.assertIn(",96,96,380,1", ass_txt)
+        self.assertIn("&H00FFFFFF,&H0035E1FF,&H00000000", ass_txt)
+        dialogues = [ln for ln in ass_txt.splitlines() if ln.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 2)
+        for dl in dialogues:
+            self.assertIn(r"{\fscx92\fscy92\t(0,90,\fscx103\fscy103)\t(90,160,\fscx100\fscy100)}", dl)
+            self.assertLessEqual(dl.count(r"\N"), 1)
+            # No máximo 1 power word por bloco (cada uma abre e fecha \1c&\2c uma única vez)
+            self.assertEqual(dl.count(r"\1c&H006B6BFF&\2c&H006B6BFF&"), 1)
+            self.assertEqual(dl.count(r"\1c&H00FFFFFF&\2c&H0035E1FF&"), 1)
+        # Bloco 1 prioriza 100% (número) sobre Nunca (lista); Bloco 2 prioriza AGORA (CAIXA ALTA) sobre segredo
+        self.assertIn(r"{\1c&H006B6BFF&\2c&H006B6BFF&}{\kf50}100%", dialogues[0])
+        self.assertIn(r"{\1c&H006B6BFF&\2c&H006B6BFF&}{\kf45}AGORA", dialogues[1])
+
+    def test_auto_sfx_planner_suppression_and_minidrama_locations(self) -> None:
+        import viral_preset
+
+        manifest_scenes = [
+            {"scene_id": "s01", "location_id": "sala", "target_duration_sec": 3.0},
+            {"scene_id": "s02", "location_id": "sala", "target_duration_sec": 3.0},  # mesmo ambiente -> sem SFX
+            {"scene_id": "s03", "location_id": "rua", "target_duration_sec": 4.0},   # troca de ambiente -> whoosh
+        ]
+        cuts = viral_preset.derive_cut_times_from_manifest(manifest_scenes, only_location_change=True)
+        self.assertEqual(cuts, [6.0])
+
+        manual = [{"type": "horn_distant", "time": 5.85, "gain_db": -18.0, "note": "buzina"}]
+        plan = viral_preset.plan_auto_sfx(
+            cut_times=cuts + [8.0],
+            manual_events=manual,
+            tension_window=(7.8, 9.5),
+            duration_sec=10.0,
+            include_hook=True,
+            suppress_radius_sec=0.3,
+        )
+        # manual a 5.85 suprime cut em 6.0 (distância 0.15 <= 0.30); tension_window 7.8 suprime whoosh em 8.0
+        by_note = {(e.get("source"), e.get("note")): e for e in plan}
+        self.assertIn(("manual", "buzina"), by_note)
+        self.assertIn(("auto", "auto_hook"), by_note)
+        self.assertIn(("auto", "auto_tension_window"), by_note)
+        self.assertEqual(by_note[("auto", "auto_hook")]["gain_db"], -20.0)
+        self.assertFalse(any(e.get("source") == "auto" and abs(e["time"] - 6.0) < 0.01 for e in plan))
+        self.assertFalse(any(e.get("source") == "auto" and abs(e["time"] - 8.0) < 0.01 for e in plan))
+
+        # Sem conflito manual em 3.5 -> whoosh -24 dB presente
+        plan2 = viral_preset.plan_auto_sfx(cut_times=[3.5], manual_events=[], duration_sec=6.0)
+        self.assertTrue(any(e["type"] == "whoosh" and e["gain_db"] == -24.0 and e["source"] == "auto" for e in plan2))
+
+    @unittest.skipUnless(common.find_ffmpeg() and common.find_ffprobe(), "FFmpeg/ffprobe não encontrados")
+    def test_comic_reel_fast_hook_preserves_duration_cover_and_qa(self) -> None:
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            sb = {
+                "schema_version": "1.0.0",
+                "project_id": "comic_viral_smoke",
+                "style_id": "comic_story_2d",
+                "title": "Smoke Viral",
+                "width": 360,
+                "height": 640,
+                "fps": 24,
+                "characters": [
+                    {
+                        "id": "ana",
+                        "name": "Ana",
+                        "role": "protagonista",
+                        "visual_anchor": "young Brazilian woman in blue jacket, bold ink outline",
+                    }
+                ],
+                "art_direction": {
+                    "global_style_prompt": "flat 2D comic book illustration, clean bold ink lines, cel shading, vibrant colors",
+                    "negative_prompt": "photorealistic, 3d render, blurry, watermark, text, distorted hands",
+                    "palette": {
+                        "bg_hex": "#0B4F7A",
+                        "bg_secondary_hex": "#072D4A",
+                        "accent_hex": "#FF8A1E",
+                        "primary_text_hex": "#FFF4DC",
+                        "ink_hex": "#141416",
+                    },
+                },
+                "cover": {"line_top": "NUNCA DIGA", "line_accent": "100%!", "duration_sec": 2.4, "margin_top_px": 90},
+                "scenes": [
+                    {
+                        "id": "s1",
+                        "duration_sec": 2.6,
+                        "narration": "Nunca subestime 100 por cento.",
+                        "characters_in_scene": ["ana"],
+                        "prompt_en": "Cartoon swimmer looking stunned in bright indoor pool",
+                        "camera_motion": "hold_breathe",
+                    },
+                    {
+                        "id": "s2",
+                        "duration_sec": 2.0,
+                        "narration": "Agora tudo mudou.",
+                        "characters_in_scene": ["ana"],
+                        "prompt_en": "Cartoon swimmer smiling gliding fast in teal lane",
+                        "camera_motion": "zoom_in",
+                    },
+                ],
+            }
+            sb_path = tmp / "sb.json"
+            common.save_json(sb_path, sb)
+            wav_path = tmp / "audio.wav"
+            common.run_cmd(
+                [ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=4.6", "-af", "volume=0.08", "-ar", "48000", "-ac", "2", str(wav_path)],
+                check=True,
+            )
+            words_path = tmp / "palavras.json"
+            common.save_json(
+                words_path,
+                {
+                    "words": [
+                        {"text": "Nunca", "start": 0.1, "end": 0.6},
+                        {"text": "subestime", "start": 0.6, "end": 1.3},
+                        {"text": "100", "start": 1.3, "end": 1.8},
+                        {"text": "AGORA", "start": 2.7, "end": 3.4},
+                        {"text": "mudou", "start": 3.4, "end": 4.2},
+                    ]
+                },
+            )
+
+            dry_off = render_comic_reel.render_storyboard(
+                sb_path, tmp / "off.mp4", audio_path=wav_path, words_path=words_path, viral_preset="off", dry_run=True
+            )
+            dry_on = render_comic_reel.render_storyboard(
+                sb_path, tmp / "on.mp4", audio_path=wav_path, words_path=words_path, viral_preset="retencao_dinamica", dry_run=True
+            )
+            self.assertEqual(dry_off["total_duration_sec"], dry_on["total_duration_sec"])
+
+            out_mp4 = tmp / "comic_viral.mp4"
+            cover_png = tmp / "cover.png"
+            res = render_comic_reel.render_storyboard(
+                sb_path,
+                out_mp4,
+                audio_path=wav_path,
+                words_path=words_path,
+                cover_out=cover_png,
+                viral_preset="retencao_dinamica",
+            )
+            self.assertTrue(out_mp4.is_file())
+            self.assertTrue(cover_png.is_file() and cover_png.stat().st_size > 1000)
+            meta = common.probe_media(out_mp4)
+            self.assertAlmostEqual(float(meta["duration_sec"]), dry_on["total_duration_sec"], delta=0.25)
+            self.assertTrue(res["qa"]["passed"], f"QA falhou: {res['qa']['checks']}")
+
+    def test_room_tone_filter_and_hook_zoom_guardrails(self) -> None:
+        import viral_preset
+
+        zoom_vf = viral_preset.build_hook_zoom_filter(360, 640, fps=24, zoom_max=1.15, duration_sec=2.2)
+        self.assertIn("zoompan=", zoom_vf)
+        self.assertIn("1+0.0700*", zoom_vf)  # teto duro <= 1.07x
+        self.assertIn(":d=1:s=360x640:fps=24", zoom_vf)
+
+        rt_graph = viral_preset.build_ffmpeg_room_tone_filter_graph("0:a", duration_sec=5.0)
+        self.assertIn("anoisesrc=color=pink", rt_graph)
+        self.assertIn("highpass=f=80,lowpass=f=1200", rt_graph)
+        self.assertIn("volume=-50.0dB", rt_graph)
+        self.assertIn("afade=t=in:st=0:d=0.300", rt_graph)
+
+    @unittest.skipUnless(common.find_ffmpeg() and common.find_ffprobe(), "FFmpeg/ffprobe não encontrados")
+    def test_podcast_cutter_room_tone_with_ffmpeg(self) -> None:
+        import podcast_cutter
+        import qa_check
+
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            src = tmp / "pod.mp4"
+            common.run_cmd(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=size=640x360:rate=24:duration=2.4",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=220:duration=2.4",
+                    "-af",
+                    "volume=0.05",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    str(src),
+                ],
+                check=True,
+            )
+            out = tmp / "pod_9x16_viral.mp4"
+            podcast_cutter.render_tight_vertical_cut(
+                src,
+                [{"start": 0.0, "end": 2.2}],
+                out,
+                width=360,
+                height=640,
+                viral_preset="retencao_dinamica",
+            )
+            self.assertTrue(out.is_file())
+            qa = qa_check.run_media_qa(out)
+            self.assertTrue(qa["passed"], f"QA falhou no corte de podcast: {qa['checks']}")
+
+    @unittest.skipUnless(HAS_IMAGING, "Pillow/NumPy não instalados neste ambiente")
+    def test_build_audio_room_tone_only_without_bed_and_sfx_sources(self) -> None:
+        import wave
+
+        import build_audio
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            voice_wav = tmp / "voz.wav"
+            with wave.open(str(voice_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(build_audio.SAMPLE_RATE)
+                wf.writeframes(np.zeros(build_audio.SAMPLE_RATE * 2, dtype=np.int16).tobytes())
+
+            res_no_bed = build_audio.mix_project_audio(
+                voice_wav,
+                tmp / "no_bed",
+                duration_sec=3.0,
+                cut_times=[1.5],
+                sfx_events=[{"type": "click", "time": 1.4, "gain_db": -22.0, "note": "manual"}],
+                viral_preset="retencao_dinamica",
+                use_bed=False,
+            )
+            self.assertTrue(res_no_bed["room_tone_applied"])
+            sources = {ev["source"] for ev in res_no_bed["events"]}
+            self.assertEqual(sources, {"manual", "auto"})
+
+            res_with_bed = build_audio.mix_project_audio(
+                voice_wav,
+                tmp / "with_bed",
+                duration_sec=3.0,
+                cut_times=[1.5],
+                viral_preset="retencao_dinamica",
+                use_bed=True,
+            )
+            self.assertFalse(res_with_bed["room_tone_applied"])
+
+
 if __name__ == "__main__":
     unittest.main()
