@@ -1992,5 +1992,295 @@ class TestViralPresetV28(unittest.TestCase):
             )
 
 
+class TestAudioRhythmFase2(unittest.TestCase):
+    def _write_tone_and_gaps_wav(self, out_wav: Path, segments: list[tuple[float, float, int]], sr: int = 48000) -> None:
+        """Grava WAV PCM16 mono a partir de segmentos `(duration_sec, amp, freq_hz)`."""
+        import array
+        import math
+        import wave
+
+        buf = array.array("h")
+        for dur, amp, freq in segments:
+            n = int(round(dur * sr))
+            for i in range(n):
+                if amp <= 0.0:
+                    buf.append(0)
+                else:
+                    # Envelope curto (10 ms) evita degrau no próprio tom de teste
+                    env = 1.0
+                    edge = min(int(0.01 * sr), max(1, n // 4))
+                    if i < edge:
+                        env = i / edge
+                    elif i >= n - edge:
+                        env = (n - 1 - i) / edge
+                    val = int(round(32767.0 * amp * env * math.sin(2.0 * math.pi * freq * (i / sr))))
+                    buf.append(max(-32768, min(32767, val)))
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(out_wav), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(buf.tobytes())
+
+    def test_shift_timeline_monotonic_sfx_clamp_and_zero_gap_insert(self) -> None:
+        import audio_rhythm
+
+        words = [
+            {"text": "Ola", "start": 0.1, "end": 0.5, "duration": 0.4},
+            {"text": "mundo", "start": 1.4, "end": 1.9, "duration": 0.5},  # gap de 0.9s antes (corte -0.45s em [0.7, 1.15])
+            {"text": "agora", "start": 1.9, "end": 2.4, "duration": 0.5},  # gap 0.0s antes (inserção +0.18s em 1.9)
+        ]
+        edits = [
+            {"kind": "cut_silence", "start_sec": 0.70, "end_sec": 1.15, "delta_sec": -0.45},
+            {"kind": "insert_pause", "start_sec": 1.90, "end_sec": 1.90, "delta_sec": 0.18},
+        ]
+        scenes = [
+            {"id": "s1", "start": 0.0, "end": 1.25},
+            {"id": "s2", "start": 1.25, "end": 2.60},
+        ]
+        sfx_events = [
+            {"type": "whoosh", "time": 0.95, "note": "dentro_do_corte"},
+            {"type": "sub_hit", "time": 2.00, "note": "depois_do_insert"},
+        ]
+        res = audio_rhythm.shift_timeline(
+            edits,
+            words=words,
+            scenes=scenes,
+            sfx_events=sfx_events,
+            tension_window=[1.30, 2.30],
+            duration_sec=2.60,
+        )
+        self.assertAlmostEqual(res["total_delta_sec"], -0.27, places=4)
+        self.assertAlmostEqual(res["duration_sec"], 2.33, places=4)
+
+        nw = res["words"]
+        # Palavra "mundo" desloca -0.45s; seu end (1.90) FICA antes da pausa inserida em 1.90; "agora" avança +0.18s
+        self.assertAlmostEqual(nw[1]["start"], 0.95, places=3)
+        self.assertAlmostEqual(nw[1]["end"], 1.45, places=3)
+        self.assertAlmostEqual(nw[2]["start"], 1.63, places=3)
+        self.assertAlmostEqual(nw[2]["end"], 2.13, places=3)
+        for a, b in zip(nw, nw[1:]):
+            self.assertLessEqual(a["start"], b["start"])
+            self.assertLessEqual(a["end"], b["start"] + 1e-6)
+
+        # SFX dentro do corte (0.95 em [0.70, 1.15]) é clampado para 0.70 e nunca inverte ordem com "mundo"@0.95
+        nsfx = res["sfx_events"]
+        self.assertAlmostEqual(nsfx[0]["time"], 0.70, places=3)
+        self.assertEqual(nsfx[0]["clamped_from_sec"], 0.95)
+        self.assertLessEqual(nsfx[0]["time"], nw[1]["start"])
+        self.assertAlmostEqual(nsfx[1]["time"], 1.73, places=3)
+        self.assertEqual(res["tension_window"], [0.85, 2.03])
+
+    def test_timing_source_gate_blocks_estimated_and_missing(self) -> None:
+        import audio_rhythm
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            wav = tmp / "voz.wav"
+            self._write_tone_and_gaps_wav(wav, [(0.4, 0.25, 330), (0.9, 0.0, 0), (0.4, 0.25, 440)])
+            orig_bytes = wav.read_bytes()
+
+            for idx, payload in enumerate(
+                [
+                    {
+                        "timing_source": "estimated_linear",
+                        "text": "Inicio. Fim.",
+                        "words": [{"text": "Inicio", "start": 0.0, "end": 0.4}, {"text": "Fim", "start": 1.3, "end": 1.7}],
+                    },
+                    {
+                        "text": "Inicio. Fim.",
+                        "words": [{"text": "Inicio", "start": 0.0, "end": 0.4}, {"text": "Fim", "start": 1.3, "end": 1.7}],
+                    },
+                ]
+            ):
+                wp = tmp / f"palavras_{idx}.json"
+                common.save_json(wp, payload)
+                rep = audio_rhythm.apply_prosody_to_narration(wav, wp)
+                self.assertFalse(rep["applied"])
+                self.assertIn("unsupported_timing_source", rep["skipped_reason"])
+                self.assertTrue(rep.get("warning"))
+                self.assertEqual(wav.read_bytes(), orig_bytes)
+
+    def test_prosody_real_wav_cut_and_insert_no_click_and_rms_guard(self) -> None:
+        import audio_rhythm
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            wav = tmp / "voz.wav"
+            # [0.00-0.50] fala1 | [0.50-1.40] silêncio 900ms (cortar para 450ms)
+            # [1.40-1.90] fala2 | [1.90-2.80] ruído alto 900ms (-20dBFS -> NÃO cortar)
+            # [2.80-3.30] fala3 ("tres.") | [3.30-3.33] gap 30ms (<120ms -> inserir 180ms)
+            # [3.33-3.83] fala4
+            self._write_tone_and_gaps_wav(
+                wav,
+                [
+                    (0.50, 0.25, 330),
+                    (0.90, 0.0, 0),
+                    (0.50, 0.25, 440),
+                    (0.90, 0.14, 180),  # ~ -20 dBFS -> deve bloquear corte
+                    (0.50, 0.25, 392),
+                    (0.03, 0.0, 0),
+                    (0.50, 0.25, 523),
+                ],
+            )
+            wp = tmp / "palavras.json"
+            common.save_json(
+                wp,
+                {
+                    "timing_source": "word_boundary",
+                    "text": "Um dois tres. Quatro.",  # pontuação só no roteiro, ausente em word["text"]
+                    "words": [
+                        {"text": "Um", "start": 0.00, "end": 0.50},
+                        {"text": "dois", "start": 1.40, "end": 1.90},
+                        {"text": "tres", "start": 2.80, "end": 3.30},
+                        {"text": "Quatro", "start": 3.33, "end": 3.83},
+                    ],
+                },
+            )
+            proj = tmp / "project.json"
+            common.save_json(
+                proj,
+                {
+                    "duration_sec": 3.83,
+                    "audio_bed": {"tension_window": [2.75, 3.60]},
+                    "scenes": [{"id": "s1", "start": 0.0, "end": 2.0}, {"id": "s2", "start": 2.0, "end": 3.83}],
+                    "sfx_events": [{"type": "whoosh", "time": 0.95, "note": "inside_cut"}],
+                },
+            )
+
+            rep = audio_rhythm.apply_prosody_to_narration(
+                wav,
+                wp,
+                out_wav=tmp / "voz_out.wav",
+                out_words_json=tmp / "palavras_out.json",
+                project_json_path=proj,
+                out_project_json=tmp / "project_out.json",
+            )
+            self.assertTrue(rep["applied"])
+            self.assertEqual(rep["cuts_count"], 1)
+            self.assertEqual(rep["inserts_count"], 1)
+            self.assertEqual(len(rep["skipped_edits"]), 1)
+            self.assertIn("rms_acima_limite", rep["skipped_edits"][0]["reason"])
+            self.assertLess(rep["max_splice_jump"], 0.05)  # micro-crossfade sem clique
+            # Duração real do WAV bate com duration_before + total_delta
+            out_samples, out_sr, out_ch = audio_rhythm.read_pcm16_wav(tmp / "voz_out.wav")
+            measured_dur = (len(out_samples) // out_ch) / float(out_sr)
+            self.assertAlmostEqual(measured_dur, rep["duration_after_sec"], places=3)
+            self.assertAlmostEqual(rep["duration_after_sec"] - rep["duration_before_sec"], rep["total_delta_sec"], places=3)
+            # Checa propagação em project_out.json
+            p_out = common.load_json(tmp / "project_out.json")
+            self.assertEqual(len(p_out["sfx_events"]), 1)
+            self.assertIn("clamped_from_sec", p_out["sfx_events"][0])
+            self.assertLess(p_out["audio_bed"]["tension_window"][0], 2.75)
+
+    def test_comic_j_cut_preserves_total_duration_floor_and_aligns_whoosh(self) -> None:
+        import viral_preset
+
+        scenes = [
+            {"id": "s1", "duration_sec": 3.0, "narration": "Dois tokens"},
+            {"id": "s2", "duration_sec": 2.5, "narration": "Mais dois"},
+            {"id": "s3", "duration_sec": 1.0, "narration": "Fim"},
+        ]
+        words = [
+            {"text": "Dois", "start": 0.1, "end": 1.2},
+            {"text": "tokens", "start": 1.3, "end": 2.0},
+            {"text": "Mais", "start": 2.35, "end": 3.1},
+            {"text": "dois", "start": 3.2, "end": 4.1},
+            {"text": "Fim", "start": 4.35, "end": 4.75},  # cena s3 curta (~0.92s) -> J-cut encolhe para manter >=0.8s
+        ]
+        base = viral_preset.sync_scene_durations_from_words(scenes, words, j_cut_sec=0.0)
+        jcut = viral_preset.sync_scene_durations_from_words(scenes, words, j_cut_sec=0.30, min_scene_dur_sec=0.8)
+        self.assertAlmostEqual(sum(s["duration_sec"] for s in base), sum(s["duration_sec"] for s in jcut), places=3)
+        # Corte 1 atrasa para next_start(2.35) + 0.30 = 2.65
+        self.assertAlmostEqual(jcut[0]["duration_sec"], 2.65, places=3)
+        # Cena 3 mantém piso >= 0.8s mesmo após ceder J-cut
+        self.assertGreaterEqual(jcut[2]["duration_sec"], 0.8 - 1e-3)
+
+        cuts = viral_preset.derive_cut_times_from_storyboard(scenes, words=words, j_cut_sec=0.30)
+        sfx = viral_preset.plan_auto_sfx(cut_times=cuts, duration_sec=sum(s["duration_sec"] for s in jcut))
+        whooshes = [e for e in sfx if e["type"] == "whoosh"]
+        self.assertAlmostEqual(whooshes[0]["time"], 2.65, places=2)
+
+    @unittest.skipUnless(common.find_ffmpeg() and common.find_ffprobe(), "FFmpeg/ffprobe não encontrados")
+    def test_comic_ritmo_narracao_real_ffmpeg_qa(self) -> None:
+        import audio_rhythm
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            wav = tmp / "voz.wav"
+            self._write_tone_and_gaps_wav(wav, [(0.8, 0.15, 330), (0.9, 0.0, 0), (1.0, 0.15, 440), (0.04, 0.0, 0), (1.0, 0.15, 392)])
+            wp = tmp / "palavras.json"
+            common.save_json(
+                wp,
+                {
+                    "timing_source": "word_boundary",
+                    "text": "Primeiro bloco. Segundo bloco continua.",
+                    "words": [
+                        {"text": "Primeiro", "start": 0.0, "end": 0.4},
+                        {"text": "bloco", "start": 0.4, "end": 0.8},
+                        {"text": "Segundo", "start": 1.7, "end": 2.2},
+                        {"text": "bloco", "start": 2.2, "end": 2.7},
+                        {"text": "continua", "start": 2.74, "end": 3.74},
+                    ],
+                },
+            )
+            rep = audio_rhythm.apply_prosody_to_narration(wav, wp)
+            self.assertTrue(rep["applied"])
+
+            sb = {
+                "schema_version": "1.0.0",
+                "project_id": "comic_fase2_smoke",
+                "style_id": "comic_story_2d",
+                "title": "Fase 2 Smoke",
+                "width": 360,
+                "height": 640,
+                "fps": 24,
+                "characters": [{"id": "ana", "name": "Ana", "role": "protagonista", "visual_anchor": "swimmer"}],
+                "art_direction": {
+                    "global_style_prompt": "flat 2D comic",
+                    "negative_prompt": "blurry",
+                    "palette": {
+                        "bg_hex": "#0B4F7A",
+                        "bg_secondary_hex": "#072D4A",
+                        "accent_hex": "#FF8A1E",
+                        "primary_text_hex": "#FFF4DC",
+                        "ink_hex": "#141416",
+                    },
+                },
+                "cover": {"line_top": "RITMO", "line_accent": "REAL", "duration_sec": 2.2, "margin_top_px": 90},
+                "scenes": [
+                    {
+                        "id": "s1",
+                        "duration_sec": 2.0,
+                        "narration": "Primeiro bloco",
+                        "characters_in_scene": ["ana"],
+                        "prompt_en": "pool",
+                        "camera_motion": "hold_breathe",
+                    },
+                    {
+                        "id": "s2",
+                        "duration_sec": 2.0,
+                        "narration": "Segundo bloco continua",
+                        "characters_in_scene": ["ana"],
+                        "prompt_en": "lane",
+                        "camera_motion": "zoom_in",
+                    },
+                ],
+            }
+            sb_path = tmp / "sb.json"
+            common.save_json(sb_path, sb)
+            out_mp4 = tmp / "comic_ritmo.mp4"
+            res = render_comic_reel.render_storyboard(
+                sb_path,
+                out_mp4,
+                audio_path=wav,
+                words_path=wp,
+                viral_preset="ritmo_narracao",
+            )
+            self.assertEqual(res["viral_preset"], "ritmo_narracao")
+            self.assertEqual(res["j_cut_sec"], 0.3)
+            self.assertTrue(res["qa"]["passed"], f"QA falhou: {res['qa']['checks']}")
+
+
 if __name__ == "__main__":
     unittest.main()

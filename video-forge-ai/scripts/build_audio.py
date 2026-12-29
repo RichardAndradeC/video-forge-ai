@@ -397,6 +397,7 @@ def _derive_cli_cut_times(
     storyboard_path: Path | None,
     project: dict[str, Any],
     words_path: Path | None,
+    j_cut_sec: float = 0.0,
 ) -> tuple[list[float], str]:
     words: list[dict[str, Any]] = []
     if words_path and words_path.exists():
@@ -418,9 +419,10 @@ def _derive_cli_cut_times(
         )
     if storyboard_path:
         sb = load_json(storyboard_path.resolve())
-        return derive_cut_times_from_storyboard(sb.get("scenes", []), words=words or None), "comic"
+        return derive_cut_times_from_storyboard(sb.get("scenes", []), words=words or None, j_cut_sec=j_cut_sec), "comic"
     if isinstance(project.get("scenes"), list) and project["scenes"]:
-        return derive_cut_times_from_storyboard(project["scenes"], words=words or None), "doc"
+        # Doc/mapas mantêm j_cut_sec=0.0 até suporte recursivo a cutouts/rings
+        return derive_cut_times_from_storyboard(project["scenes"], words=words or None, j_cut_sec=0.0), "doc"
     if words:
         return derive_cut_times_from_word_gaps(words, min_gap_sec=0.55, min_spacing_sec=6.0), "doc"
     return [], "generic"
@@ -434,7 +436,8 @@ def main() -> int:
     parser.add_argument("--project", help="project.json contendo sfx_events e target_lufs.")
     parser.add_argument("--manifest", default=None, help="minidrama_manifest.json opcional para SFX só em troca de ambiente.")
     parser.add_argument("--storyboard", default=None, help="comic_storyboard.json opcional para tempos de corte.")
-    parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica"], default="off")
+    parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica", "ritmo_narracao"], default="off")
+    parser.add_argument("--j-cut-sec", type=float, default=None, help="J-cut visual comic (0.0–0.40s) para alinhar o whoosh ao corte atrasado.")
     parser.add_argument("--no-bed", action="store_true", help="Desativa cama musical (com preset, aplica room tone -50 dBFS).")
     parser.add_argument("--out", default="work/audio", help="Diretório de saída.")
     parser.add_argument("--target-lufs", type=float, default=None)
@@ -445,11 +448,18 @@ def main() -> int:
     bed_cfg = project.get("audio_bed", {})
     use_bed = not args.no_bed and bed_cfg.get("enabled", True) is not False
     tension_window = resolve_tension_window(project)
+    preset_cfg = resolve_viral_preset(args.viral_preset, flow="comic" if args.storyboard else "generic")
+    eff_j_cut = (
+        min(0.40, max(0.0, float(args.j_cut_sec)))
+        if args.j_cut_sec is not None
+        else float(preset_cfg.get("comic_j_cut_sec", 0.0))
+    )
     cut_times, flow = _derive_cli_cut_times(
         manifest_path=Path(args.manifest) if args.manifest else None,
         storyboard_path=Path(args.storyboard) if args.storyboard else None,
         project=project,
         words_path=Path(args.words) if args.words else None,
+        j_cut_sec=eff_j_cut,
     )
     sfx_map = mix_project_audio(
         Path(args.voice).resolve(),

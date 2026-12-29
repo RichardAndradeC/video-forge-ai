@@ -317,12 +317,18 @@ def render_storyboard(
     words_path: Path | None = None,
     cover_out: Path | None = None,
     viral_preset: str = "off",
+    j_cut_sec: float | None = None,
     dry_run: bool = False,
     skip_qa: bool = False,
     qa_report_out: Path | None = None,
 ) -> dict[str, Any]:
     preset_cfg = resolve_viral_preset(viral_preset, flow="comic")
     is_viral = preset_cfg["name"] != "off"
+    eff_j_cut = (
+        min(0.40, max(0.0, float(j_cut_sec)))
+        if j_cut_sec is not None
+        else float(preset_cfg.get("comic_j_cut_sec", 0.0))
+    )
 
     sb = load_json(storyboard_path)
     errors = validate_against_schema(sb, "comic_storyboard.schema.json")
@@ -340,8 +346,10 @@ def render_storyboard(
         wdata = load_json(words_path)
         words = wdata.get("words", wdata if isinstance(wdata, list) else [])
         if words:
-            scenes = sync_scene_durations_from_words(scenes, words)
+            scenes = sync_scene_durations_from_words(scenes, words, j_cut_sec=eff_j_cut)
             warnings.append("Durações das cenas sincronizadas via palavras.json (áudio primeiro).")
+            if eff_j_cut > 0:
+                warnings.append(f"J-cut visual comic ativo ({eff_j_cut:.2f}s; áudio e legenda intactos).")
 
     total_dur = round(sum(float(s["duration_sec"]) for s in scenes), 3)
     base_dir = storyboard_path.parent
@@ -354,6 +362,7 @@ def render_storyboard(
         "fps": fps,
         "total_duration_sec": total_dur,
         "viral_preset": preset_cfg["name"],
+        **( {"j_cut_sec": round(eff_j_cut, 3)} if eff_j_cut > 0 else {} ),
         "scenes": [
             {
                 "id": s["id"],
@@ -520,7 +529,8 @@ def main() -> int:
     parser.add_argument("--audio", default=None, help="Áudio mixado opcional (.wav/.mp3).")
     parser.add_argument("--words", default=None, help="palavras.json opcional para derivar durações das cenas (áudio primeiro).")
     parser.add_argument("--cover-out", default=None, help="Exporta PNG da capa extraída do frame inicial.")
-    parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica"], default="off")
+    parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica", "ritmo_narracao"], default="off")
+    parser.add_argument("--j-cut-sec", type=float, default=None, help="J-cut visual comic (0.0–0.40s; desloca só o corte visual).")
     parser.add_argument("--dry-run", action="store_true", help="Mostra o plano de cenas sem renderizar.")
     parser.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
     parser.add_argument("--force", action="store_true", help="Permite exit code 0 mesmo se o QA reprovar (apenas rascunho).")
@@ -534,6 +544,7 @@ def main() -> int:
         words_path=Path(args.words).resolve() if args.words else None,
         cover_out=Path(args.cover_out).resolve() if args.cover_out else None,
         viral_preset=args.viral_preset,
+        j_cut_sec=args.j_cut_sec,
         dry_run=args.dry_run,
         skip_qa=args.skip_qa,
         qa_report_out=Path(args.qa_report).resolve() if args.qa_report else None,

@@ -65,6 +65,8 @@ VIRAL_PRESETS: dict[str, dict[str, Any]] = {
         "room_tone": False,
         "room_tone_dbfs": -50.0,
         "room_tone_fade_sec": 0.3,
+        "prosody_rhythm": False,
+        "comic_j_cut_sec": 0.0,
     },
     "retencao_dinamica": {
         "name": "retencao_dinamica",
@@ -85,6 +87,30 @@ VIRAL_PRESETS: dict[str, dict[str, Any]] = {
         "room_tone": True,
         "room_tone_dbfs": -50.0,
         "room_tone_fade_sec": 0.3,
+        "prosody_rhythm": False,
+        "comic_j_cut_sec": 0.0,
+    },
+    "ritmo_narracao": {
+        "name": "ritmo_narracao",
+        "kinetic_captions": True,
+        "primary_hex": "#FFFFFF",
+        "highlight_hex": "#FFE135",
+        "outline_hex": "#000000",
+        "power_word_hex": "#FF6B6B",
+        "power_word_alt_hex": "#7CFC9A",
+        "max_power_words_per_block": 1,
+        "auto_sfx": True,
+        "hook_punch": True,
+        "hook_zoom_max": 1.06,
+        "hook_duration_sec": 2.2,
+        "comic_cover_overlay": True,
+        "comic_cover_enter_sec": 0.8,
+        "comic_cover_exit_sec": 2.2,
+        "room_tone": True,
+        "room_tone_dbfs": -50.0,
+        "room_tone_fade_sec": 0.3,
+        "prosody_rhythm": True,
+        "comic_j_cut_sec": 0.30,
     },
 }
 
@@ -161,11 +187,19 @@ def sync_scene_durations_from_words(
     words: list[dict[str, Any]],
     *,
     tail_pad_sec: float = 0.45,
+    j_cut_sec: float = 0.0,
+    min_scene_dur_sec: float = 0.8,
 ) -> list[dict[str, Any]]:
     """Ajusta `duration_sec` de cada cena a partir dos timestamps reais de `palavras.json`.
 
-    Mesma lógica de `render_comic_reel.sync_scene_durations_from_words` para manter áudio/SFX e
-    cortes visuais 100% alinhados: distribui palavras proporcionalmente aos tokens de `narration`.
+    Mesma lógica compartilhada entre `render_comic_reel.py` e `build_audio.py` para manter
+    áudio/SFX e cortes visuais 100% alinhados.
+
+    Quando `j_cut_sec > 0` (clamped em `0.0–0.40 s`, apenas fluxo comic/narração contínua):
+    atrasa o corte visual da cena `i` para `next_start + j_cut_sec` sem alterar áudio mestre,
+    legenda nem duração total do episódio. O limite duro é a duração útil da cena seguinte
+    (`>= min_scene_dur_sec`, padrão `0.8 s`) e um teto de extensão da cena atual (`+0.80 s`
+    sobre o corte base) para nunca esticar uma cena em pausa não tratada.
     """
     if not scenes or not words:
         return scenes
@@ -173,11 +207,11 @@ def sync_scene_durations_from_words(
     total_tokens = sum(counts)
     total_words = len(words)
 
-    synced: list[dict[str, Any]] = []
+    chunks: list[list[dict[str, Any]]] = []
+    base_ends: list[float] = []
     w_cursor = 0
     prev_end = 0.0
     for idx, (sc, cnt) in enumerate(zip(scenes, counts)):
-        sc_copy = dict(sc)
         if idx == len(scenes) - 1:
             chunk = words[w_cursor:]
         else:
@@ -186,13 +220,50 @@ def sync_scene_durations_from_words(
             take = min(take, max(0, total_words - w_cursor - remaining_scenes))
             chunk = words[w_cursor : w_cursor + take]
         w_cursor += len(chunk)
+        chunks.append(chunk)
         if chunk:
             last_end = float(chunk[-1].get("end", chunk[-1].get("start", prev_end)))
             pad = tail_pad_sec if idx == len(scenes) - 1 else 0.18
             dur = max(0.6, (last_end + pad) - prev_end)
-            sc_copy["duration_sec"] = round(dur, 3)
             prev_end += dur
+        else:
+            prev_end += max(0.6, float(sc.get("duration_sec", 0.6)))
+        base_ends.append(prev_end)
+
+    final_ends = list(base_ends)
+    safe_j = min(0.40, max(0.0, float(j_cut_sec)))
+    floor_next = max(0.6, float(min_scene_dur_sec))
+    if safe_j > 1e-4 and len(scenes) >= 2:
+        for idx in range(len(scenes) - 1):
+            next_chunk = chunks[idx + 1]
+            if not next_chunk:
+                continue
+            base_cut = base_ends[idx]
+            next_end = base_ends[idx + 1]
+            cur_start = 0.0 if idx == 0 else final_ends[idx - 1]
+            next_start = float(next_chunk[0].get("start", base_cut))
+            desired = max(base_cut, next_start + safe_j)
+            max_by_next = next_end - floor_next
+            max_by_cur = base_cut + 0.80
+            actual = max(base_cut, min(desired, max_by_next, max_by_cur))
+            if actual > base_cut + 1e-4 and actual >= cur_start + 0.6:
+                final_ends[idx] = actual
+
+    total_dur = round(base_ends[-1], 3)
+    synced: list[dict[str, Any]] = []
+    cursor = 0.0
+    for idx, sc in enumerate(scenes):
+        sc_copy = dict(sc)
+        if chunks[idx] or safe_j > 1e-4:
+            dur = round(max(0.1, final_ends[idx] - cursor), 3)
+            sc_copy["duration_sec"] = dur
+            cursor += dur
         synced.append(sc_copy)
+
+    if synced and any(chunks):
+        drift = round(total_dur - sum(float(s["duration_sec"]) for s in synced), 3)
+        if abs(drift) <= 0.05 and float(synced[-1]["duration_sec"]) + drift >= 0.6:
+            synced[-1]["duration_sec"] = round(float(synced[-1]["duration_sec"]) + drift, 3)
     return synced
 
 
@@ -265,11 +336,17 @@ def derive_cut_times_from_storyboard(
     *,
     words: list[dict[str, Any]] | None = None,
     tail_pad_sec: float = 0.45,
+    j_cut_sec: float = 0.0,
 ) -> list[float]:
     """Calcula fronteiras reais de corte para storyboards (sincronizados por `words` quando presentes) ou cenas `start`/`end`."""
     effective = list(scenes)
     if words and any(str(sc.get("narration", "")).strip() for sc in effective):
-        effective = sync_scene_durations_from_words(effective, words, tail_pad_sec=tail_pad_sec)
+        effective = sync_scene_durations_from_words(
+            effective,
+            words,
+            tail_pad_sec=tail_pad_sec,
+            j_cut_sec=j_cut_sec,
+        )
 
     cuts: list[float] = []
     cursor = 0.0

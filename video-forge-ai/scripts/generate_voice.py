@@ -467,6 +467,17 @@ def main() -> int:
         help="Espera inicial em segundos antes do retry exponencial (padrão: 2.0).",
     )
     parser.add_argument(
+        "--viral-preset",
+        choices=["off", "retencao_dinamica", "ritmo_narracao"],
+        default="off",
+        help="Com ritmo_narracao, aplica prosódia 3.1 (reduz silêncios >700ms) após gerar voz.wav.",
+    )
+    parser.add_argument(
+        "--tighten-pauses",
+        action="store_true",
+        help="Executa pós-processo de prosódia (audio_rhythm.py) sobre voz.wav + palavras.json (respeita trava timing_source).",
+    )
+    parser.add_argument(
         "--insecure-ssl",
         action="store_true",
         help="OPT-IN de depuração: desabilita verificação TLS no edge-tts (não use em produção).",
@@ -606,7 +617,20 @@ def main() -> int:
         "text": text,
         "words": words,
     }
-    save_json(out_dir / "palavras.json", payload)
+    words_json_path = out_dir / "palavras.json"
+    save_json(words_json_path, payload)
+    if args.tighten_pauses or args.viral_preset == "ritmo_narracao":
+        from audio_rhythm import apply_prosody_to_narration
+
+        rhythm_report = apply_prosody_to_narration(wav_path, words_json_path, script_text=text)
+        save_json(out_dir / "rhythm_report.json", rhythm_report)
+        if rhythm_report.get("applied"):
+            print(
+                f"[OK] Prosódia aplicada: {rhythm_report['cuts_count']} corte(s), "
+                f"{rhythm_report['inserts_count']} pausa(s) (delta {rhythm_report['total_delta_sec']:+.3f}s)."
+            )
+        elif rhythm_report.get("warning"):
+            print(f"[AVISO] {rhythm_report['warning']}", file=sys.stderr)
     print(
         f"[OK] Narração gerada ({used_engine}, timing={timing_source}): {wav_path} "
         f"({token_count} tokens, {len(words)} eventos)."
