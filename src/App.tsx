@@ -22,7 +22,7 @@ const STATS = [
   { value: '27', label: 'Scripts Python' },
   { value: '13', label: 'Skills (SKILL.md)' },
   { value: '7', label: 'Estilos · 11 Schemas' },
-  { value: '76', label: 'Testes (13 FFmpeg reais)' },
+  { value: '79', label: 'Testes (13 FFmpeg reais)' },
 ];
 
 const MODULES = [
@@ -84,7 +84,7 @@ const RECENT_CHANGES: Array<{
   {
     version: 'v2.8',
     scope: 'build_audio.py · podcast_cutter.py',
-    summary: 'SFX automático nos cortes (whoosh -24 dB) e viradas/gancho (sub_hit -20 dB) com supressão ±0,3 s sobre manuais, origem auto/manual em sfx_map.json e room tone rosa -50 dBFS apenas sem cama musical.',
+    summary: 'SFX automático nos cortes reais (sincronizado via palavras.json em comic/minidrama, start/end no doc e fallback por pausas >=0,55 s limitado a 1 a cada >=6 s), origem auto/manual, tension_window em audio_bed e room tone rosa -50 dBFS só sem cama.',
   },
   {
     version: 'v2.8',
@@ -236,7 +236,7 @@ const SNIPPETS = {
     code: `cd video-forge-ai
 python3 -m unittest discover -s tests -v
 # Inclui 13 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto, minidrama e retencao_dinamica)
-# Resultado atual: 76 testes (72 aprovados, 4 pulados sem Pillow/NumPy neste container)`,
+# Resultado atual: 79 testes (74 aprovados, 4 pulados sem Pillow/NumPy e 1 golden git 061483e sem .git no container)`,
   },
   comic: {
     label: 'Comic 2D + Podcast',

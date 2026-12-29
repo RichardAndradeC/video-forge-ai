@@ -156,21 +156,101 @@ def select_power_word_index(
     return None
 
 
+def sync_scene_durations_from_words(
+    scenes: list[dict[str, Any]],
+    words: list[dict[str, Any]],
+    *,
+    tail_pad_sec: float = 0.45,
+) -> list[dict[str, Any]]:
+    """Ajusta `duration_sec` de cada cena a partir dos timestamps reais de `palavras.json`.
+
+    Mesma lógica de `render_comic_reel.sync_scene_durations_from_words` para manter áudio/SFX e
+    cortes visuais 100% alinhados: distribui palavras proporcionalmente aos tokens de `narration`.
+    """
+    if not scenes or not words:
+        return scenes
+    counts = [max(1, len(str(sc.get("narration", "")).split())) for sc in scenes]
+    total_tokens = sum(counts)
+    total_words = len(words)
+
+    synced: list[dict[str, Any]] = []
+    w_cursor = 0
+    prev_end = 0.0
+    for idx, (sc, cnt) in enumerate(zip(scenes, counts)):
+        sc_copy = dict(sc)
+        if idx == len(scenes) - 1:
+            chunk = words[w_cursor:]
+        else:
+            take = max(1, int(round(total_words * cnt / total_tokens)))
+            remaining_scenes = len(scenes) - idx - 1
+            take = min(take, max(0, total_words - w_cursor - remaining_scenes))
+            chunk = words[w_cursor : w_cursor + take]
+        w_cursor += len(chunk)
+        if chunk:
+            last_end = float(chunk[-1].get("end", chunk[-1].get("start", prev_end)))
+            pad = tail_pad_sec if idx == len(scenes) - 1 else 0.18
+            dur = max(0.6, (last_end + pad) - prev_end)
+            sc_copy["duration_sec"] = round(dur, 3)
+            prev_end += dur
+        synced.append(sc_copy)
+    return synced
+
+
 def derive_cut_times_from_manifest(
     scenes: list[dict[str, Any]],
     *,
     only_location_change: bool = False,
+    words: list[dict[str, Any]] | None = None,
+    dialogue_token_counts: dict[str, int] | None = None,
 ) -> list[float]:
     """Calcula tempos acumulados de troca de cena no manifesto de minidrama.
 
+    Quando `words` + `dialogue_token_counts` estão disponíveis, alinha as fronteiras aos timestamps
+    reais das falas antes de filtrar por troca de `location_id`.
     Quando `only_location_change=True`, só marca cortes em mudança real de `location_id`,
     nunca entre falas consecutivas no mesmo ambiente.
     """
+    durations: list[float] | None = None
+    if words and dialogue_token_counts:
+        d_indices = [i for i, sc in enumerate(scenes) if dialogue_token_counts.get(str(sc.get("scene_id", "")), 0) > 0]
+        if d_indices and len(words) >= len(d_indices):
+            d_counts = [max(1, dialogue_token_counts[str(scenes[i]["scene_id"])]) for i in d_indices]
+            total_tok = sum(d_counts)
+            total_w = len(words)
+            spans: dict[int, tuple[float, float]] = {}
+            cur = 0
+            for pos, (sc_idx, cnt) in enumerate(zip(d_indices, d_counts)):
+                if pos == len(d_indices) - 1:
+                    chunk = words[cur:]
+                else:
+                    take = max(1, int(round(total_w * cnt / total_tok)))
+                    rem = len(d_indices) - pos - 1
+                    take = min(take, max(1, total_w - cur - rem))
+                    chunk = words[cur : cur + take]
+                cur += len(chunk)
+                if chunk:
+                    ws = max(0.0, float(chunk[0].get("start", 0.0)))
+                    we = max(ws + 0.1, float(chunk[-1].get("end", ws + 0.2)))
+                    spans[sc_idx] = (ws, we)
+            last_word_end = float(words[-1].get("end", words[-1].get("start", 0.0)))
+            nom_total = sum(max(0.5, float(sc.get("target_duration_sec", sc.get("duration_sec", 0.0)) or 0.0)) for sc in scenes)
+            est_total = max(nom_total, last_word_end + 0.35)
+            silent = [i for i in range(len(scenes)) if i not in spans]
+            if not silent and len(spans) == len(d_indices):
+                durations = []
+                for pos, sc_idx in enumerate(d_indices):
+                    s_prev = 0.0 if pos == 0 else (spans[d_indices[pos - 1]][1] + spans[sc_idx][0]) / 2.0
+                    s_next = est_total if pos == len(d_indices) - 1 else (spans[sc_idx][1] + spans[d_indices[pos + 1]][0]) / 2.0
+                    durations.append(round(max(0.5, s_next - s_prev), 3))
+
     cuts: list[float] = []
     cursor = 0.0
     prev_loc: str | None = None
     for idx, sc in enumerate(scenes):
-        dur = max(0.1, float(sc.get("target_duration_sec", sc.get("duration_sec", 0.0)) or 0.0))
+        if durations is not None and idx < len(durations):
+            dur = durations[idx]
+        else:
+            dur = max(0.1, float(sc.get("target_duration_sec", sc.get("duration_sec", 0.0)) or 0.0))
         loc = str(sc.get("location_id") or "")
         if idx > 0:
             if not only_location_change or (loc and prev_loc and loc != prev_loc):
@@ -180,15 +260,65 @@ def derive_cut_times_from_manifest(
     return cuts
 
 
-def derive_cut_times_from_storyboard(scenes: list[dict[str, Any]]) -> list[float]:
-    """Calcula fronteiras de corte acumuladas a partir das durações das cenas."""
+def derive_cut_times_from_storyboard(
+    scenes: list[dict[str, Any]],
+    *,
+    words: list[dict[str, Any]] | None = None,
+    tail_pad_sec: float = 0.45,
+) -> list[float]:
+    """Calcula fronteiras reais de corte para storyboards (sincronizados por `words` quando presentes) ou cenas `start`/`end`."""
+    effective = list(scenes)
+    if words and any(str(sc.get("narration", "")).strip() for sc in effective):
+        effective = sync_scene_durations_from_words(effective, words, tail_pad_sec=tail_pad_sec)
+
     cuts: list[float] = []
     cursor = 0.0
-    for idx, sc in enumerate(scenes):
-        if idx > 0:
-            cuts.append(round(cursor, 3))
-        cursor += max(0.1, float(sc.get("duration_sec", 0.0) or 0.0))
+    for idx, sc in enumerate(effective):
+        if sc.get("duration_sec") is not None:
+            dur = max(0.1, float(sc.get("duration_sec") or 0.0))
+            if idx > 0:
+                cuts.append(round(cursor, 3))
+            cursor += dur
+        elif sc.get("start") is not None and sc.get("end") is not None:
+            st = float(sc["start"])
+            en = float(sc["end"])
+            if idx > 0:
+                cuts.append(round(st if st > 0 else cursor, 3))
+            cursor = max(cursor + 0.1, en)
+        else:
+            if idx > 0:
+                cuts.append(round(cursor, 3))
+            cursor += 0.1
     return cuts
+
+
+def derive_cut_times_from_word_gaps(
+    words: list[dict[str, Any]],
+    *,
+    min_gap_sec: float = 0.55,
+    min_spacing_sec: float = 6.0,
+) -> list[float]:
+    """Fallback sem storyboard/manifesto: seleciona apenas pausas marcantes, limitadas a >=6 s entre si."""
+    if not words or len(words) < 2:
+        return []
+    last_end = float(words[-1].get("end", words[-1].get("start", 0.0)))
+    candidates: list[tuple[float, float]] = []
+    for idx in range(1, len(words)):
+        prev_end = float(words[idx - 1].get("end", 0.0))
+        next_start = float(words[idx].get("start", 0.0))
+        gap = next_start - prev_end
+        if gap >= min_gap_sec:
+            mid = round((prev_end + next_start) / 2.0, 3)
+            if mid >= 1.0 and (last_end <= 2.0 or mid <= last_end - 0.8):
+                candidates.append((gap, mid))
+    # Prioriza as maiores pausas garantindo espaçamento mínimo entre whooshes
+    candidates.sort(key=lambda item: (-item[0], item[1]))
+    chosen: list[float] = []
+    for _, t_mid in candidates:
+        if all(abs(t_mid - kept) >= min_spacing_sec for kept in chosen):
+            chosen.append(t_mid)
+    chosen.sort()
+    return chosen
 
 
 def plan_auto_sfx(

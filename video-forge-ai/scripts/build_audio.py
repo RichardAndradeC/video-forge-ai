@@ -20,6 +20,7 @@ from common import build_two_pass_loudnorm_filter, configure_utf8, find_ffmpeg, 
 from viral_preset import (
     derive_cut_times_from_manifest,
     derive_cut_times_from_storyboard,
+    derive_cut_times_from_word_gaps,
     plan_auto_sfx,
     resolve_tension_window,
     resolve_viral_preset,
@@ -367,6 +368,29 @@ def mix_project_audio(
     return sfx_map
 
 
+def _load_manifest_dialogue_counts(manifest: dict[str, Any]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for key in ("script_path", "prompts_json_path"):
+        raw = manifest.get(key)
+        if not raw:
+            continue
+        p = Path(str(raw))
+        if not p.is_file():
+            continue
+        try:
+            data = load_json(p)
+        except Exception:
+            continue
+        for sc in data.get("scenes", []):
+            sid = str(sc.get("scene_id") or "")
+            if sid:
+                dialogue = sc.get("dialogue", []) or []
+                counts[sid] = sum(len(str(d.get("line", "")).split()) for d in dialogue)
+        if counts:
+            return counts
+    return counts
+
+
 def _derive_cli_cut_times(
     *,
     manifest_path: Path | None,
@@ -374,24 +398,31 @@ def _derive_cli_cut_times(
     project: dict[str, Any],
     words_path: Path | None,
 ) -> tuple[list[float], str]:
+    words: list[dict[str, Any]] = []
+    if words_path and words_path.exists():
+        wdata = load_json(words_path.resolve())
+        words = list(wdata.get("words", wdata if isinstance(wdata, list) else []))
+
     if manifest_path:
         manifest = load_json(manifest_path.resolve())
         scenes = manifest.get("scenes", [])
-        return derive_cut_times_from_manifest(scenes, only_location_change=True), "minidrama"
+        counts = _load_manifest_dialogue_counts(manifest) if words else None
+        return (
+            derive_cut_times_from_manifest(
+                scenes,
+                only_location_change=True,
+                words=words or None,
+                dialogue_token_counts=counts,
+            ),
+            "minidrama",
+        )
     if storyboard_path:
         sb = load_json(storyboard_path.resolve())
-        return derive_cut_times_from_storyboard(sb.get("scenes", [])), "comic"
+        return derive_cut_times_from_storyboard(sb.get("scenes", []), words=words or None), "comic"
     if isinstance(project.get("scenes"), list) and project["scenes"]:
-        return derive_cut_times_from_storyboard(project["scenes"]), "doc"
-    if words_path and words_path.exists():
-        wdata = load_json(words_path.resolve())
-        words = wdata.get("words", wdata if isinstance(wdata, list) else [])
-        gaps: list[float] = []
-        for idx in range(1, len(words)):
-            gap = float(words[idx].get("start", 0.0)) - float(words[idx - 1].get("end", 0.0))
-            if gap >= 0.45:
-                gaps.append(round((float(words[idx - 1].get("end", 0.0)) + float(words[idx].get("start", 0.0))) / 2.0, 3))
-        return gaps, "doc"
+        return derive_cut_times_from_storyboard(project["scenes"], words=words or None), "doc"
+    if words:
+        return derive_cut_times_from_word_gaps(words, min_gap_sec=0.55, min_spacing_sec=6.0), "doc"
     return [], "generic"
 
 

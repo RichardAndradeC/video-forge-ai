@@ -1814,6 +1814,183 @@ class TestViralPresetV28(unittest.TestCase):
             sha_off = hashlib.sha256(out_off.read_bytes()).hexdigest()
             self.assertEqual(sha_default, sha_off)
 
+    def test_sfx_cuts_sync_to_words_doc_starts_and_throttle_gaps(self) -> None:
+        import viral_preset
+
+        # 1) Storyboard comic com duração nominal errada (4.0s), mas fala real termina em 6.8s -> corte real em 6.98s
+        scenes = [
+            {"id": "s1", "duration_sec": 4.0, "narration": "Dois tokens"},
+            {"id": "s2", "duration_sec": 4.0, "narration": "Mais dois"},
+        ]
+        words = [
+            {"text": "Dois", "start": 0.2, "end": 3.0},
+            {"text": "tokens", "start": 3.1, "end": 6.8},
+            {"text": "Mais", "start": 7.0, "end": 8.0},
+            {"text": "dois", "start": 8.1, "end": 9.2},
+        ]
+        cuts = viral_preset.derive_cut_times_from_storyboard(scenes, words=words)
+        self.assertEqual(cuts, [6.98])
+        synced = render_comic_reel.sync_scene_durations_from_words(scenes, words)
+        self.assertEqual(cuts, [round(synced[0]["duration_sec"], 3)])
+
+        # 2) Doc (project_suez.json): usa start/end reais em vez de cair em 0.1s
+        suez = common.load_json(REPO_ROOT / "templates" / "project_suez.json")
+        self.assertEqual(
+            viral_preset.derive_cut_times_from_storyboard(suez["scenes"]),
+            [4.7, 10.1, 15.1, 21.85, 25.95, 32.3],
+        )
+
+        # 3) Minidrama com words: alinha fronteira de mudança de location_id ao timestamp real
+        m_scenes = [
+            {"scene_id": "s1", "location_id": "sala", "target_duration_sec": 3.0},
+            {"scene_id": "s2", "location_id": "rua", "target_duration_sec": 3.0},
+        ]
+        m_cuts = viral_preset.derive_cut_times_from_manifest(
+            m_scenes,
+            only_location_change=True,
+            words=words,
+            dialogue_token_counts={"s1": 2, "s2": 2},
+        )
+        self.assertEqual(m_cuts, [6.9])  # ponto médio entre tokens@6.8 e Mais@7.0
+
+        # 4) Fallback sem storyboard/manifesto com 18 pausas de >=0.55s: limita a no máximo 1 a cada >=6s
+        many_words: list[dict[str, object]] = []
+        t = 0.0
+        for i in range(19):
+            many_words.append({"text": f"p{i}", "start": round(t, 2), "end": round(t + 1.8, 2)})
+            t += 2.45  # 0.65s de pausa a cada 2.45s (~18 pausas em ~46s)
+        throttled = viral_preset.derive_cut_times_from_word_gaps(many_words, min_gap_sec=0.55, min_spacing_sec=6.0)
+        self.assertGreaterEqual(len(throttled), 2)
+        self.assertLessEqual(len(throttled), 8)
+        for a, b in zip(throttled, throttled[1:]):
+            self.assertGreaterEqual(b - a, 6.0 - 1e-6)
+
+    def test_golden_pre_preset_ass_pinned_hash(self) -> None:
+        import hashlib
+
+        words = [
+            {"text": "Nunca", "start": 0.10, "end": 0.55},
+            {"text": "deixe", "start": 0.55, "end": 0.95},
+            {"text": "o", "start": 0.95, "end": 1.15},
+            {"text": "SEGREDO", "start": 1.15, "end": 1.75},
+            {"text": "sumir", "start": 1.95, "end": 2.45},
+            {"text": "em", "start": 2.45, "end": 2.70},
+            {"text": "10", "start": 2.70, "end": 3.15},
+            {"text": "segundos.", "start": 3.15, "end": 3.75},
+        ]
+        ass_txt = ass_captions.build_ass_karaoke(words, width=1080, height=1920, margin_v=380)
+        self.assertEqual(
+            hashlib.sha256(ass_txt.encode("utf-8")).hexdigest(),
+            "701bd1d4a1ec69c36daddc5c78c346bc76cea9b1d7608a0c6af826b78e89292f",
+        )
+
+    def test_golden_matches_pre_preset_commit_061483e_when_git_present(self) -> None:
+        import hashlib
+        import io
+        import subprocess
+        import tarfile
+
+        git_root = REPO_ROOT.parent if (REPO_ROOT.parent / ".git").exists() else REPO_ROOT
+        has_commit = subprocess.run(
+            ["git", "-C", str(git_root), "rev-parse", "--verify", "061483e^{commit}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if has_commit.returncode != 0 or not common.find_ffmpeg():
+            self.skipTest("Commit pré-preset 061483e ou FFmpeg não disponível neste ambiente")
+
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            arch = subprocess.run(
+                ["git", "-C", str(git_root), "archive", "061483e"],
+                capture_output=True,
+                check=True,
+            )
+            legacy_repo = tmp / "legacy_061483e"
+            legacy_repo.mkdir()
+            with tarfile.open(fileobj=io.BytesIO(arch.stdout), mode="r:*") as tf:
+                tf.extractall(legacy_repo)
+            legacy_scripts = legacy_repo / "video-forge-ai" / "scripts"
+            if not legacy_scripts.is_dir():
+                legacy_scripts = legacy_repo / "scripts"
+
+            sb = {
+                "schema_version": "1.0.0",
+                "project_id": "comic_golden_061483e",
+                "style_id": "comic_story_2d",
+                "title": "Golden 061483e",
+                "width": 360,
+                "height": 640,
+                "fps": 24,
+                "characters": [
+                    {"id": "ana", "name": "Ana", "role": "protagonista", "visual_anchor": "young swimmer in blue jacket"}
+                ],
+                "art_direction": {
+                    "global_style_prompt": "flat 2D comic book illustration",
+                    "negative_prompt": "blurry",
+                    "palette": {
+                        "bg_hex": "#0B4F7A",
+                        "bg_secondary_hex": "#072D4A",
+                        "accent_hex": "#FF8A1E",
+                        "primary_text_hex": "#FFF4DC",
+                        "ink_hex": "#141416",
+                    },
+                },
+                "cover": {"line_top": "GOLDEN", "line_accent": "LEGADO", "duration_sec": 2.4, "margin_top_px": 90},
+                "scenes": [
+                    {
+                        "id": "s1",
+                        "duration_sec": 2.2,
+                        "narration": "Cena um curta.",
+                        "characters_in_scene": ["ana"],
+                        "prompt_en": "Cartoon swimmer looking forward",
+                        "camera_motion": "hold_breathe",
+                    },
+                    {
+                        "id": "s2",
+                        "duration_sec": 2.0,
+                        "narration": "Cena dois curta.",
+                        "characters_in_scene": ["ana"],
+                        "prompt_en": "Cartoon swimmer smiling",
+                        "camera_motion": "zoom_in",
+                    },
+                ],
+            }
+            sb_path = tmp / "sb.json"
+            common.save_json(sb_path, sb)
+            wav_path = tmp / "audio.wav"
+            common.run_cmd(
+                [ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=4.2", "-af", "volume=0.08", "-ar", "48000", "-ac", "2", str(wav_path)],
+                check=True,
+            )
+            words_path = tmp / "words.json"
+            common.save_json(words_path, {"words": [{"text": "Cena", "start": 0.2, "end": 0.8}, {"text": "dois.", "start": 2.4, "end": 3.0}]})
+
+            out_legacy = tmp / "legacy_061483e.mp4"
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(legacy_scripts / "render_comic_reel.py"),
+                    str(sb_path),
+                    "--audio",
+                    str(wav_path),
+                    "--words",
+                    str(words_path),
+                    "--out",
+                    str(out_legacy),
+                ],
+                check=True,
+            )
+            out_off = tmp / "current_off.mp4"
+            render_comic_reel.render_storyboard(sb_path, out_off, audio_path=wav_path, words_path=words_path, viral_preset="off")
+            self.assertEqual(
+                hashlib.sha256(out_legacy.read_bytes()).hexdigest(),
+                hashlib.sha256(out_off.read_bytes()).hexdigest(),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

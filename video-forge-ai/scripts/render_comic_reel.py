@@ -30,47 +30,7 @@ from common import (
     validate_against_schema,
 )
 from qa_check import run_media_qa
-from viral_preset import resolve_viral_preset
-
-
-def sync_scene_durations_from_words(
-    scenes: list[dict[str, Any]],
-    words: list[dict[str, Any]],
-    *,
-    tail_pad_sec: float = 0.45,
-) -> list[dict[str, Any]]:
-    """Ajusta `duration_sec` de cada cena a partir dos timestamps reais de `palavras.json`.
-
-    Distribui as palavras proporcionalmente à contagem de tokens da narração de cada cena
-    (respeitando "áudio primeiro") para que nenhuma cena corte uma fala no meio.
-    """
-    if not scenes or not words:
-        return scenes
-    counts = [max(1, len(str(sc.get("narration", "")).split())) for sc in scenes]
-    total_tokens = sum(counts)
-    total_words = len(words)
-
-    synced: list[dict[str, Any]] = []
-    w_cursor = 0
-    prev_end = 0.0
-    for idx, (sc, cnt) in enumerate(zip(scenes, counts)):
-        sc_copy = dict(sc)
-        if idx == len(scenes) - 1:
-            chunk = words[w_cursor:]
-        else:
-            take = max(1, int(round(total_words * cnt / total_tokens)))
-            remaining_scenes = len(scenes) - idx - 1
-            take = min(take, max(0, total_words - w_cursor - remaining_scenes))
-            chunk = words[w_cursor : w_cursor + take]
-        w_cursor += len(chunk)
-        if chunk:
-            last_end = float(chunk[-1].get("end", chunk[-1].get("start", prev_end)))
-            pad = tail_pad_sec if idx == len(scenes) - 1 else 0.18
-            dur = max(0.6, (last_end + pad) - prev_end)
-            sc_copy["duration_sec"] = round(dur, 3)
-            prev_end += dur
-        synced.append(sc_copy)
-    return synced
+from viral_preset import resolve_viral_preset, sync_scene_durations_from_words
 
 
 def build_zoompan_expr(motion: str, frames: int) -> tuple[str, str, str]:
