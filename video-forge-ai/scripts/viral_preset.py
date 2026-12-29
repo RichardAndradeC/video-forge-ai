@@ -308,6 +308,14 @@ def build_hook_zoom_filter(
     )
 
 
+def resolve_tension_window(project: dict[str, Any]) -> Any:
+    """Resolve `tension_window` priorizando `audio_bed.tension_window` com fallback na raiz."""
+    bed_cfg = project.get("audio_bed") or {}
+    if isinstance(bed_cfg, dict) and bed_cfg.get("tension_window") is not None:
+        return bed_cfg.get("tension_window")
+    return project.get("tension_window")
+
+
 def build_ffmpeg_room_tone_filter_graph(
     speech_input_label: str,
     *,

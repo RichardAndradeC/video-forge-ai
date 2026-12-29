@@ -1694,6 +1694,126 @@ class TestViralPresetV28(unittest.TestCase):
             )
             self.assertFalse(res_with_bed["room_tone_applied"])
 
+    def test_build_audio_resolves_tension_window_from_audio_bed_and_ass_flow_cli(self) -> None:
+        import subprocess
+        import viral_preset
+
+        suez = common.load_json(REPO_ROOT / "templates" / "project_suez.json")
+        tw = viral_preset.resolve_tension_window(suez)
+        self.assertEqual(tw, [26.0, 32.6])
+
+        # Fallback quando tension_window está só na raiz do projeto
+        self.assertEqual(viral_preset.resolve_tension_window({"tension_window": [10.0, 14.0]}), [10.0, 14.0])
+        self.assertIsNone(viral_preset.resolve_tension_window({}))
+
+        # Garante que build_audio.py realmente chama resolve_tension_window(project)
+        ba_src = (SCRIPTS_DIR / "build_audio.py").read_text(encoding="utf-8")
+        self.assertIn("resolve_tension_window(project)", ba_src)
+
+        # Com tension_window resolvida de audio_bed, o sub_hit da virada em 26.0s é planejado
+        plan = viral_preset.plan_auto_sfx(cut_times=[15.0], tension_window=tw, duration_sec=35.0)
+        self.assertTrue(
+            any(ev["type"] == "sub_hit" and ev["note"] == "auto_tension_window" and abs(ev["time"] - 26.0) < 0.01 for ev in plan)
+        )
+
+        # --flow no CLI de ass_captions aceita fluxo explícito sem falhar
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            w_path = tmp / "words.json"
+            out_ass = tmp / "out.ass"
+            common.save_json(w_path, {"words": [{"text": "NUNCA", "start": 0.0, "end": 0.6}]})
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "ass_captions.py"),
+                    str(w_path),
+                    "--out-ass",
+                    str(out_ass),
+                    "--viral-preset",
+                    "retencao_dinamica",
+                    "--flow",
+                    "comic",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("kinetic=True", proc.stdout)
+            self.assertIn(r"\fscx92", out_ass.read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(common.find_ffmpeg() and common.find_ffprobe(), "FFmpeg/ffprobe não encontrados")
+    def test_comic_reel_golden_off_matches_default_mp4_bit_for_bit(self) -> None:
+        import hashlib
+
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            sb = {
+                "schema_version": "1.0.0",
+                "project_id": "comic_golden_off",
+                "style_id": "comic_story_2d",
+                "title": "Golden Off",
+                "width": 360,
+                "height": 640,
+                "fps": 24,
+                "characters": [
+                    {
+                        "id": "ana",
+                        "name": "Ana",
+                        "role": "protagonista",
+                        "visual_anchor": "young swimmer in blue jacket, clean ink outline",
+                    }
+                ],
+                "art_direction": {
+                    "global_style_prompt": "flat 2D comic book illustration, cel shading",
+                    "negative_prompt": "photorealistic, 3d render, watermark",
+                    "palette": {
+                        "bg_hex": "#0B4F7A",
+                        "bg_secondary_hex": "#072D4A",
+                        "accent_hex": "#FF8A1E",
+                        "primary_text_hex": "#FFF4DC",
+                        "ink_hex": "#141416",
+                    },
+                },
+                "cover": {"line_top": "GOLDEN", "line_accent": "CHECK", "duration_sec": 2.4, "margin_top_px": 90},
+                "scenes": [
+                    {
+                        "id": "s1",
+                        "duration_sec": 2.2,
+                        "narration": "Cena um curta.",
+                        "characters_in_scene": ["ana"],
+                        "prompt_en": "Cartoon swimmer looking forward",
+                        "camera_motion": "hold_breathe",
+                    },
+                    {
+                        "id": "s2",
+                        "duration_sec": 2.0,
+                        "narration": "Cena dois curta.",
+                        "characters_in_scene": ["ana"],
+                        "prompt_en": "Cartoon swimmer smiling",
+                        "camera_motion": "zoom_in",
+                    },
+                ],
+            }
+            sb_path = tmp / "sb.json"
+            common.save_json(sb_path, sb)
+            wav_path = tmp / "audio.wav"
+            common.run_cmd(
+                [ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=4.2", "-af", "volume=0.08", "-ar", "48000", "-ac", "2", str(wav_path)],
+                check=True,
+            )
+            words_path = tmp / "words.json"
+            common.save_json(words_path, {"words": [{"text": "Cena", "start": 0.2, "end": 0.8}, {"text": "dois.", "start": 2.4, "end": 3.0}]})
+
+            out_default = tmp / "default.mp4"
+            out_off = tmp / "off.mp4"
+            render_comic_reel.render_storyboard(sb_path, out_default, audio_path=wav_path, words_path=words_path)
+            render_comic_reel.render_storyboard(sb_path, out_off, audio_path=wav_path, words_path=words_path, viral_preset="off")
+            sha_default = hashlib.sha256(out_default.read_bytes()).hexdigest()
+            sha_off = hashlib.sha256(out_off.read_bytes()).hexdigest()
+            self.assertEqual(sha_default, sha_off)
+
 
 if __name__ == "__main__":
     unittest.main()

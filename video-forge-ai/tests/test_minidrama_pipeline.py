@@ -684,18 +684,35 @@ class TestMinidramaPipeline(unittest.TestCase):
             self.assertEqual(res_warm["cache_hits"], 3)
             self.assertLess(warm_sec, cold_sec + 1.0)
 
-            # Golden check off: com viral_preset="off" hook_fx/room_tone_applied ficam desativados.
-            dry_off = minidrama_pipeline.assemble_episode(
+            # Golden check completo: montagem padrão (sem viral_preset) vs viral_preset="off"
+            # deve gerar MP4 bit-a-bit idêntico (mesmo SHA-256 e mesmos streams decodificados).
+            out_default = tmp / "ep_default.mp4"
+            out_off = tmp / "ep_off.mp4"
+            res_default = minidrama_pipeline.assemble_episode(
                 manifest_path,
-                tmp / "dry_off.mp4",
+                out_default,
                 scene_audio_dir=aud_dir,
                 words_path=words_file,
-                viral_preset="off",
-                dry_run=True,
+                workers=1,
+                use_cache=False,
             )
-            self.assertFalse(dry_off["hook_fx"])
-            self.assertFalse(dry_off["room_tone_applied"])
-            self.assertEqual(dry_off["auto_sfx_plan"], [])
+            res_off = minidrama_pipeline.assemble_episode(
+                manifest_path,
+                out_off,
+                scene_audio_dir=aud_dir,
+                words_path=words_file,
+                workers=1,
+                viral_preset="off",
+                use_cache=False,
+            )
+            self.assertFalse(res_default["hook_fx"])
+            self.assertFalse(res_off["hook_fx"])
+            self.assertFalse(res_off["room_tone_applied"])
+            self.assertEqual(res_off["auto_sfx_plan"], [])
+            self.assertEqual(minidrama_pipeline.compute_sha256(out_default), minidrama_pipeline.compute_sha256(out_off))
+            md5_default = common.run_cmd([ffmpeg, "-v", "error", "-i", str(out_default), "-f", "md5", "-"], check=True).stdout.strip()
+            md5_off = common.run_cmd([ffmpeg, "-v", "error", "-i", str(out_off), "-f", "md5", "-"], check=True).stdout.strip()
+            self.assertEqual(md5_default, md5_off)
 
 
 if __name__ == "__main__":

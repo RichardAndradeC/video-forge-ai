@@ -280,6 +280,7 @@ def main() -> int:
     parser.add_argument("--format", choices=["9:16", "16:9"], default="9:16")
     parser.add_argument("--highlight", default=None)
     parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica"], default="off")
+    parser.add_argument("--flow", choices=["generic", "doc", "comic", "minidrama", "podcast"], default="generic")
     parser.add_argument("--kinetic", action="store_true", help="Ativa pop de bloco e destaque pontual de power word.")
     parser.add_argument("--power-hex", default=None, help="Cor hex da power word (ex.: #FF6B6B ou #7CFC9A).")
     parser.add_argument("--burn-video", default=None, help="MP4 opcional para queimar a legenda.")
@@ -293,7 +294,7 @@ def main() -> int:
     else:
         words = parse_srt(inp.read_text(encoding="utf-8"))
 
-    preset_cfg = resolve_viral_preset(args.viral_preset, flow="doc")
+    preset_cfg = resolve_viral_preset(args.viral_preset, flow=args.flow)
     is_kinetic = bool(args.kinetic or preset_cfg["kinetic_captions"])
     primary_hex = preset_cfg["primary_hex"] if args.viral_preset != "off" else "#F4F0E8"
     highlight_hex = args.highlight or preset_cfg["highlight_hex"]

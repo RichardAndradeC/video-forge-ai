@@ -22,7 +22,7 @@ const STATS = [
   { value: '27', label: 'Scripts Python' },
   { value: '13', label: 'Skills (SKILL.md)' },
   { value: '7', label: 'Estilos · 11 Schemas' },
-  { value: '74', label: 'Testes (12 FFmpeg reais)' },
+  { value: '76', label: 'Testes (13 FFmpeg reais)' },
 ];
 
 const MODULES = [
@@ -235,8 +235,8 @@ const SNIPPETS = {
     label: 'Testes & QA',
     code: `cd video-forge-ai
 python3 -m unittest discover -s tests -v
-# Inclui 12 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto, minidrama e retencao_dinamica)
-# Resultado atual: 74 testes (70 aprovados, 4 pulados sem Pillow/NumPy neste container)`,
+# Inclui 13 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto, minidrama e retencao_dinamica)
+# Resultado atual: 76 testes (72 aprovados, 4 pulados sem Pillow/NumPy neste container)`,
   },
   comic: {
     label: 'Comic 2D + Podcast',

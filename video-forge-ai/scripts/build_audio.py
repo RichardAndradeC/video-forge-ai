@@ -21,6 +21,7 @@ from viral_preset import (
     derive_cut_times_from_manifest,
     derive_cut_times_from_storyboard,
     plan_auto_sfx,
+    resolve_tension_window,
     resolve_viral_preset,
 )
 
@@ -412,6 +413,7 @@ def main() -> int:
     target_lufs = args.target_lufs if args.target_lufs is not None else float(project.get("target_lufs", -14.0))
     bed_cfg = project.get("audio_bed", {})
     use_bed = not args.no_bed and bed_cfg.get("enabled", True) is not False
+    tension_window = resolve_tension_window(project)
     cut_times, flow = _derive_cli_cut_times(
         manifest_path=Path(args.manifest) if args.manifest else None,
         storyboard_path=Path(args.storyboard) if args.storyboard else None,
@@ -428,7 +430,7 @@ def main() -> int:
         bed_dbfs=float(bed_cfg.get("rms_dbfs", -37.5)),
         viral_preset=args.viral_preset,
         cut_times=cut_times,
-        tension_window=project.get("tension_window"),
+        tension_window=tension_window,
         use_bed=use_bed,
         flow=flow,
     )
