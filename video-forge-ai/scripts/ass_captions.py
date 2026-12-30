@@ -324,7 +324,7 @@ def main() -> int:
     parser.add_argument("--force", action="store_true", help="Ignora trava de legenda já queimada no manifesto .render.json.")
     args = parser.parse_args()
 
-    if args.burn_video and args.out_video:
+    if args.burn_video:
         try:
             assert_can_burn_captions(Path(args.burn_video).resolve(), force=args.force)
         except RuntimeError as exc:
