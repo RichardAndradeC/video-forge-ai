@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -234,6 +235,19 @@ def build_ass_karaoke(
     return header + "\n" + "\n".join(events) + "\n"
 
 
+def assert_can_burn_captions(video_path: Path, *, force: bool = False) -> None:
+    """Aborta se `<video>.render.json` já marca `captions_burned: true` (salvo `force=True`)."""
+    from common import read_render_manifest
+
+    manifest = read_render_manifest(video_path)
+    if manifest and manifest.get("captions_burned") is True and not force:
+        preset_name = manifest.get("viral_preset", "desconhecido")
+        raise RuntimeError(
+            f"Este vídeo já tem legenda queimada pelo render (preset {preset_name}); "
+            "queimar de novo duplica a legenda — use --force para ignorar."
+        )
+
+
 def burn_ass_into_video(
     video_path: Path,
     ass_path: Path,
@@ -245,15 +259,9 @@ def burn_ass_into_video(
     caption_style: str = "karaoke",
     words: str | None = None,
 ) -> None:
-    from common import read_render_manifest, write_render_manifest
+    from common import write_render_manifest
 
-    manifest = read_render_manifest(video_path)
-    if manifest and manifest.get("captions_burned") is True and not force:
-        preset_name = manifest.get("viral_preset", "desconhecido")
-        raise RuntimeError(
-            f"Este vídeo já tem legenda queimada pelo render (preset {preset_name}); "
-            "queimar de novo duplica a legenda — use --force para ignorar."
-        )
+    assert_can_burn_captions(video_path, force=force)
 
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
@@ -315,6 +323,13 @@ def main() -> int:
     parser.add_argument("--out-video", default=None, help="MP4 de saída com legenda queimada.")
     parser.add_argument("--force", action="store_true", help="Ignora trava de legenda já queimada no manifesto .render.json.")
     args = parser.parse_args()
+
+    if args.burn_video and args.out_video:
+        try:
+            assert_can_burn_captions(Path(args.burn_video).resolve(), force=args.force)
+        except RuntimeError as exc:
+            print(f"[ERRO] {exc}", file=sys.stderr)
+            return 1
 
     inp = Path(args.input).resolve()
     if inp.suffix.lower() == ".json":

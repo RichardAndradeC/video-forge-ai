@@ -327,6 +327,7 @@ def render_storyboard(
     force: bool = False,
     strict: bool = False,
 ) -> dict[str, Any]:
+    """Renderiza storyboard comic. Com `dry_run=True`, retorna o plano com `storyboard_passed` sem abortar (CLI sai com código 1)."""
     preset_cfg = resolve_viral_preset(viral_preset, flow="comic")
     is_viral = preset_cfg["name"] != "off"
     eff_j_cut = (
@@ -565,7 +566,7 @@ def main() -> int:
     parser.add_argument("--cover-out", default=None, help="Exporta PNG da capa extraída do frame inicial.")
     parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica", "ritmo_narracao"], default="off")
     parser.add_argument("--j-cut-sec", type=float, default=None, help="J-cut visual comic (0.0–0.40s; desloca só o corte visual).")
-    parser.add_argument("--dry-run", action="store_true", help="Mostra o plano de cenas sem renderizar.")
+    parser.add_argument("--dry-run", action="store_true", help="Mostra o plano de cenas sem renderizar (sai com código 1 se o guard reprovar).")
     parser.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
     parser.add_argument("--strict", action="store_true", help="Transforma warnings (ex.: capa vazia) em reprovação.")
     parser.add_argument("--force", action="store_true", help="Permite continuar/exit 0 mesmo se o guard ou QA reprovarem (apenas rascunho).")

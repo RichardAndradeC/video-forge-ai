@@ -2591,6 +2591,31 @@ class TestVisualQAGateV30(unittest.TestCase):
                 ass_captions.burn_ass_into_video(viral_mp4, ass_file, tmp / "dup_out.mp4")
             self.assertIn("já tem legenda queimada", str(ctx.exception))
 
+            # 3b) CLI aborta limpo (exit 1, sem Traceback, sem gravar .ass)
+            import subprocess
+
+            cli_ass = tmp / "cli_dup.ass"
+            proc_dup = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "ass_captions.py"),
+                    str(words_path),
+                    "--out-ass",
+                    str(cli_ass),
+                    "--burn-video",
+                    str(viral_mp4),
+                    "--out-video",
+                    str(tmp / "cli_dup_out.mp4"),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_dup.returncode, 1)
+            self.assertIn("já tem legenda queimada", proc_dup.stderr)
+            self.assertNotIn("Traceback", proc_dup.stderr)
+            self.assertFalse(cli_ass.exists())
+
             # 4) Render off -> captions_burned: false -> queima posterior passa e grava manifesto true
             off_mp4 = tmp / "off.mp4"
             render_comic_reel.render_storyboard(

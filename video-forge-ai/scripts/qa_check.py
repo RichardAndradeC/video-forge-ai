@@ -223,7 +223,7 @@ def evaluate_frame_checks(
     _check_single(
         "last_frame_not_blank",
         last_t,
-        min_std=blank_std_min,
+        min_std=mid_std_min,
         eof_fb=True,
         hint="verifique fade-out acidental ou corte no vazio no final",
     )
