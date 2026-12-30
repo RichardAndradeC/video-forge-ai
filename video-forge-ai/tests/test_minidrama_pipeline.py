@@ -28,6 +28,8 @@ class TestMinidramaPipeline(unittest.TestCase):
                 "lavfi",
                 "-i",
                 f"color=c={color}:s={width}x{height}:r=24:d={duration}",
+                "-vf",
+                "drawbox=x=iw*0.1:y=ih*0.12:w=iw*0.8:h=ih*0.32:color=white@0.45:t=fill,drawgrid=w=64:h=64:t=2:c=white@0.2",
                 "-c:v",
                 "libx264",
                 "-pix_fmt",
@@ -659,6 +661,11 @@ class TestMinidramaPipeline(unittest.TestCase):
             sfx_types = [(e["type"], e["source"]) for e in res_cold["auto_sfx_plan"]]
             self.assertEqual(sfx_types, [("sub_hit", "auto"), ("whoosh", "auto")])
             self.assertAlmostEqual(res_cold["auto_sfx_plan"][1]["time"], 4.4, delta=0.05)
+            self.assertTrue(res_cold["captions_burned"])
+            cold_manifest = common.read_render_manifest(out_cold)
+            assert cold_manifest is not None
+            self.assertTrue(cold_manifest["captions_burned"])
+            self.assertEqual(cold_manifest["caption_style"], "kinetic_karaoke")
             self.assertTrue(res_cold["qa"]["passed"], f"QA falhou: {res_cold['qa']['checks']}")
 
             # Extrai frame no segundo 1.2 e verifica variação de luma na zona inferior segura (legenda queimada)

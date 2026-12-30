@@ -2435,6 +2435,282 @@ class TestAudioRhythmFase2(unittest.TestCase):
         )
 
 
+class TestVisualQAGateV30(unittest.TestCase):
+    """Testes do Portão de QA Visual anti-erro (Fases A, B, C e D)."""
+
+    def _base_storyboard(self, *, flash_first: bool = False, caption: str = "", line_top: str = "VOCE", line_accent: str = "SABIA?") -> dict:
+        return {
+            "schema_version": "1.0.0",
+            "project_id": "qa_visual_test",
+            "style_id": "comic_story_2d",
+            "title": "QA Visual Test",
+            "width": 360,
+            "height": 640,
+            "fps": 24,
+            "characters": [{"id": "ana", "name": "Ana", "role": "protagonista", "visual_anchor": "swimmer"}],
+            "art_direction": {
+                "global_style_prompt": "flat 2D comic",
+                "negative_prompt": "blurry",
+                "palette": {
+                    "bg_hex": "#0B4F7A",
+                    "bg_secondary_hex": "#072D4A",
+                    "accent_hex": "#FF8A1E",
+                    "primary_text_hex": "#FFF4DC",
+                    "ink_hex": "#141416",
+                },
+            },
+            "cover": {"line_top": line_top, "line_accent": line_accent, "duration_sec": 2.2, "margin_top_px": 90},
+            "scenes": [
+                {
+                    "id": "s1",
+                    "duration_sec": 2.2,
+                    "narration": "Primeira cena.",
+                    "characters_in_scene": ["ana"],
+                    "prompt_en": "scene 1",
+                    "camera_motion": "zoom_in",
+                    "flash_in": flash_first,
+                    "comic_caption": caption,
+                },
+                {
+                    "id": "s2",
+                    "duration_sec": 2.0,
+                    "narration": "Segunda cena.",
+                    "characters_in_scene": ["ana"],
+                    "prompt_en": "scene 2",
+                    "camera_motion": "hold_breathe",
+                },
+            ],
+        }
+
+    def test_storyboard_guard_flash_first_scene(self) -> None:
+        import storyboard_guard
+        import viral_preset
+
+        sb = self._base_storyboard(flash_first=True)
+        cfg = viral_preset.resolve_viral_preset("ritmo_narracao", flow="comic")
+        checks, _ = storyboard_guard.check_storyboard(sb, cfg, has_words=True)
+        by_name = {c["check"]: c for c in checks}
+        self.assertFalse(by_name["no_flash_first_scene"]["passed"])
+        self.assertIn("flash_in na cena 1", by_name["no_flash_first_scene"]["detail"])
+
+        # render_storyboard aborta antes do FFmpeg quando force=False
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            sb_path = tmp / "sb.json"
+            common.save_json(sb_path, sb)
+            with self.assertRaises(ValueError) as ctx:
+                render_comic_reel.render_storyboard(sb_path, tmp / "out.mp4", viral_preset="ritmo_narracao")
+            self.assertIn("no_flash_first_scene", str(ctx.exception))
+
+    def test_storyboard_guard_comic_caption_with_kinetic(self) -> None:
+        import storyboard_guard
+        import viral_preset
+
+        sb = self._base_storyboard(caption="EP. 7 — NÃO MORRA!")
+        cfg = viral_preset.resolve_viral_preset("ritmo_narracao", flow="comic")
+        checks, _ = storyboard_guard.check_storyboard(sb, cfg, has_words=True)
+        by_name = {c["check"]: c for c in checks}
+        self.assertFalse(by_name["comic_caption_vs_kinetic"]["passed"])
+        self.assertIn("s1", by_name["comic_caption_vs_kinetic"]["detail"])
+
+        # Sem palavras.json, karaokê não é queimado -> não dá falso positivo
+        checks_no_words, _ = storyboard_guard.check_storyboard(sb, cfg, has_words=False)
+        self.assertTrue({c["check"]: c for c in checks_no_words}["comic_caption_vs_kinetic"]["passed"])
+
+    def test_storyboard_guard_ok_without_preset_and_strict_cover(self) -> None:
+        import storyboard_guard
+        import viral_preset
+
+        sb_legacy = self._base_storyboard(caption="LEGENDA OK SEM PRESET")
+        cfg_off = viral_preset.resolve_viral_preset("off", flow="comic")
+        checks_off, warns_off = storyboard_guard.check_storyboard(sb_legacy, cfg_off, has_words=True)
+        self.assertTrue(all(c["passed"] for c in checks_off))
+        self.assertEqual(warns_off, [])
+
+        # Capa vazia (line_top/line_accent): warning sem strict, reprovação com strict
+        sb_empty_cover = self._base_storyboard(line_top="  ", line_accent="")
+        cfg_viral = viral_preset.resolve_viral_preset("retencao_dinamica", flow="comic")
+        checks_w, warns_w = storyboard_guard.check_storyboard(sb_empty_cover, cfg_viral, strict=False)
+        self.assertTrue(all(c["passed"] for c in checks_w))
+        self.assertEqual(len(warns_w), 1)
+        checks_s, _ = storyboard_guard.check_storyboard(sb_empty_cover, cfg_viral, strict=True)
+        self.assertFalse({c["check"]: c for c in checks_s}["cover_title_present"]["passed"])
+
+    @unittest.skipUnless(common.find_ffmpeg() and common.find_ffprobe(), "FFmpeg/ffprobe não encontrados")
+    def test_render_manifest_captions_burned_and_double_burn_lock(self) -> None:
+        import ass_captions
+        import qa_check
+
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            sb_path = tmp / "sb.json"
+            common.save_json(sb_path, self._base_storyboard())
+            wav_path = tmp / "audio.wav"
+            common.run_cmd(
+                [ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=4.2", "-af", "volume=0.08", "-ar", "48000", "-ac", "2", str(wav_path)],
+                check=True,
+            )
+            words_path = tmp / "palavras.json"
+            common.save_json(
+                words_path,
+                {
+                    "timing_source": "word_boundary",
+                    "viral_preset": "retencao_dinamica",
+                    "words": [
+                        {"text": "Primeira", "start": 0.1, "end": 0.8},
+                        {"text": "cena", "start": 0.9, "end": 1.6},
+                        {"text": "Segunda", "start": 2.3, "end": 3.0},
+                        {"text": "cena", "start": 3.1, "end": 3.8},
+                    ],
+                },
+            )
+
+            # 1) Render viral -> manifesto captions_burned: true
+            viral_mp4 = tmp / "viral.mp4"
+            res_viral = render_comic_reel.render_storyboard(
+                sb_path, viral_mp4, audio_path=wav_path, words_path=words_path, viral_preset="retencao_dinamica"
+            )
+            self.assertTrue(res_viral["captions_burned"])
+            manifest = common.read_render_manifest(viral_mp4)
+            assert manifest is not None
+            self.assertTrue(manifest["captions_burned"])
+            self.assertEqual(manifest["caption_style"], "kinetic_karaoke")
+            self.assertEqual(manifest["viral_preset"], "retencao_dinamica")
+
+            # 2) QA --expect-no-captions reprova em captions_state_matches
+            qa_mismatch = qa_check.run_media_qa(viral_mp4, expect_captions_burned=False, generate_contact_sheet=False)
+            by_name = {c["check"]: c for c in qa_mismatch["checks"]}
+            self.assertFalse(by_name["captions_state_matches"]["passed"])
+
+            # 3) Tentar queimar ASS sobre o vídeo viral aborta
+            ass_file = tmp / "dup.ass"
+            ass_file.write_text(ass_captions.build_ass_karaoke([{"text": "Dup", "start": 0.1, "end": 0.8}]), encoding="utf-8")
+            with self.assertRaises(RuntimeError) as ctx:
+                ass_captions.burn_ass_into_video(viral_mp4, ass_file, tmp / "dup_out.mp4")
+            self.assertIn("já tem legenda queimada", str(ctx.exception))
+
+            # 4) Render off -> captions_burned: false -> queima posterior passa e grava manifesto true
+            off_mp4 = tmp / "off.mp4"
+            render_comic_reel.render_storyboard(
+                sb_path, off_mp4, audio_path=wav_path, words_path=words_path, viral_preset="off"
+            )
+            off_manifest = common.read_render_manifest(off_mp4)
+            assert off_manifest is not None
+            self.assertFalse(off_manifest["captions_burned"])
+            burned_out = tmp / "off_leg.mp4"
+            ass_captions.burn_ass_into_video(off_mp4, ass_file, burned_out)
+            self.assertTrue(burned_out.is_file())
+            burned_manifest = common.read_render_manifest(burned_out)
+            assert burned_manifest is not None
+            self.assertTrue(burned_manifest["captions_burned"])
+
+    @unittest.skipUnless(common.find_ffmpeg() and common.find_ffprobe(), "FFmpeg/ffprobe não encontrados")
+    def test_first_frame_blank_tv_range_fails_and_content_passes_with_contact_sheet(self) -> None:
+        import qa_check
+
+        ffmpeg = common.find_ffmpeg()
+        assert ffmpeg is not None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+
+            # Branco e preto em bt709/tv (Y=235 / Y=16) DEVEM reprovar após expansão tv->pc
+            for label, color_name in (("white", "white"), ("black", "black")):
+                mp4 = tmp / f"{label}_tv.mp4"
+                common.run_cmd(
+                    [
+                        ffmpeg,
+                        "-y",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        f"color=c={color_name}:s=360x640:r=24:d=2.2",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "sine=frequency=440:duration=2.2",
+                        "-af",
+                        "volume=0.08",
+                        "-vf",
+                        "format=yuv420p",
+                        "-c:v",
+                        "libx264",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-color_range",
+                        "tv",
+                        "-color_primaries",
+                        "bt709",
+                        "-color_trc",
+                        "bt709",
+                        "-colorspace",
+                        "bt709",
+                        "-c:a",
+                        "aac",
+                        "-ar",
+                        "48000",
+                        "-ac",
+                        "2",
+                        str(mp4),
+                    ],
+                    check=True,
+                )
+                rep = qa_check.run_media_qa(mp4, generate_contact_sheet=False)
+                by_name = {c["check"]: c for c in rep["checks"]}
+                self.assertFalse(by_name["first_frame_not_blank"]["passed"], f"{label}_tv não reprovou: {by_name['first_frame_not_blank']}")
+                self.assertFalse(by_name["hook_frame_has_content"]["passed"])
+                self.assertFalse(by_name["last_frame_not_blank"]["passed"])
+                self.assertFalse(by_name["mid_frames_not_blank"]["passed"])
+
+            # Vídeo com conteúdo (testsrc) passa em todas as checagens de frame e gera folha com frame 0
+            good_mp4 = tmp / "good.mp4"
+            common.run_cmd(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=size=360x640:rate=24:duration=3.2",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:duration=3.2",
+                    "-af",
+                    "volume=0.10",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-color_range",
+                    "tv",
+                    "-color_primaries",
+                    "bt709",
+                    "-color_trc",
+                    "bt709",
+                    "-colorspace",
+                    "bt709",
+                    "-c:a",
+                    "aac",
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    str(good_mp4),
+                ],
+                check=True,
+            )
+            rep_good = qa_check.run_media_qa(good_mp4)
+            by_name_good = {c["check"]: c for c in rep_good["checks"]}
+            for key in ("first_frame_not_blank", "hook_frame_has_content", "last_frame_not_blank", "mid_frames_not_blank"):
+                self.assertTrue(by_name_good[key]["passed"], f"{key} falhou: {by_name_good[key]}")
+            self.assertIn("contact_sheet", rep_good)
+            self.assertTrue(Path(rep_good["contact_sheet"]).is_file())
+            self.assertIn(0.0, rep_good["contact_sheet_timestamps"])
+
+
 if __name__ == "__main__":
     unittest.main()
+
 

@@ -17,7 +17,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from common import configure_utf8, find_ffmpeg, load_json
+from common import configure_utf8, find_ffmpeg, load_json, write_render_manifest
 
 CONFIG_MARKER = "<!-- VF_CONFIG -->"
 
@@ -208,6 +208,14 @@ def main() -> int:
             if pipe_error or proc.returncode != 0:
                 tail = (stderr_out or "")[-800:]
                 raise RuntimeError(f"{pipe_error or f'FFmpeg retornou código {proc.returncode}'}\n{tail}")
+            write_render_manifest(
+                out_path,
+                viral_preset="off",
+                captions_burned=False,
+                words=str(Path(args.words).resolve()),
+                source="render_map_short",
+                extra={"note": "MapLibre/HTML (sem queima ASS separada)"},
+            )
             mode_label = "PNG lossless" if args.png else "JPEG q92"
             print(f"[OK] Render BT.709 concluído ({mode_label}): {out_path} ({total_frames} frames).")
             return 0

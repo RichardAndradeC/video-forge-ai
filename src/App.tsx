@@ -19,10 +19,10 @@ import {
 import { useState } from 'react';
 
 const STATS = [
-  { value: '28', label: 'Scripts Python' },
+  { value: '29', label: 'Scripts Python' },
   { value: '13', label: 'Skills (SKILL.md)' },
   { value: '7', label: 'Estilos · 11 Schemas' },
-  { value: '87', label: 'Testes (14 FFmpeg reais)' },
+  { value: '92', label: 'Testes (16 FFmpeg reais)' },
 ];
 
 const MODULES = [
@@ -64,13 +64,23 @@ const MODULES = [
   },
 ];
 
-type ChangeVersion = 'all' | 'v2.9' | 'v2.8' | 'v2.7' | 'v2.6' | 'v2.5' | 'v2.4' | 'v2.3' | 'v2.2' | 'v2.1';
+type ChangeVersion = 'all' | 'v3.0' | 'v2.9' | 'v2.8' | 'v2.7' | 'v2.6' | 'v2.5' | 'v2.4' | 'v2.3' | 'v2.2' | 'v2.1';
 
 const RECENT_CHANGES: Array<{
   version: Exclude<ChangeVersion, 'all'>;
   scope: string;
   summary: string;
 }> = [
+  {
+    version: 'v3.0',
+    scope: 'storyboard_guard.py · qa_check.py · contact_sheet.py',
+    summary: 'Portão de QA Visual anti-erro (Fases A & C): barra flash_in na cena 1, colisão comic_caption × legenda cinética e capa vazia (--strict) antes do FFmpeg; analisa luminância tv→pc em t=0, 0,5s, 25/50/75% e fim e gera <video>.folha.png com frame 0.',
+  },
+  {
+    version: 'v3.0',
+    scope: 'common.py · ass_captions.py · minidrama_pipeline.py · AGENTS.md',
+    summary: 'Manifesto <video>.render.json e trava de legenda dupla (Fases B & D): render_comic_reel, minidrama_pipeline e ass_captions gravam captions_burned, assemble_video propaga, burn_ass_into_video bloqueia re-queima sem --force, --strict nos fluxos e regras em AGENTS.md.',
+  },
   {
     version: 'v2.9',
     scope: 'audio_rhythm.py · generate_voice.py',
@@ -246,7 +256,7 @@ const SNIPPETS = {
     code: `cd video-forge-ai
 python3 -m unittest discover -s tests -v
 # Inclui 14 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto, minidrama, retencao_dinamica e ritmo_narracao)
-# Resultado atual: 87 testes (82 aprovados, 4 pulados sem Pillow/NumPy e 1 golden git 061483e sem .git no container)`,
+# Resultado atual: 92 testes (87 aprovados, 4 pulados sem Pillow/NumPy e 1 golden git 061483e sem .git no container)`,
   },
   comic: {
     label: 'Comic 2D + Podcast',
@@ -301,7 +311,7 @@ export default function App() {
         <header className="border-b-2 border-[#29292B] pb-8">
           <div className="flex flex-wrap items-center gap-3 text-xs font-mono uppercase tracking-[0.16em] text-[#29292B]/70">
             <span className="inline-flex items-center gap-1.5 border border-[#29292B] bg-[#E5D64B] px-2.5 py-1 font-bold text-[#29292B]">
-              <Sparkles className="h-3.5 w-3.5" /> v2.9.0 · MIT
+              <Sparkles className="h-3.5 w-3.5" /> v3.0.0 · MIT
             </span>
             <span className="inline-flex items-center gap-1.5">
               <FolderGit2 className="h-3.5 w-3.5" /> /video-forge-ai
@@ -373,7 +383,7 @@ export default function App() {
               Correções e melhorias recentes
             </h2>
             <div className="flex flex-wrap gap-1.5 font-mono text-xs">
-              {(['all', 'v2.9', 'v2.8', 'v2.7', 'v2.6', 'v2.5', 'v2.4', 'v2.3', 'v2.2', 'v2.1'] as const).map((ver) => (
+              {(['all', 'v3.0', 'v2.9', 'v2.8', 'v2.7', 'v2.6', 'v2.5', 'v2.4', 'v2.3', 'v2.2', 'v2.1'] as const).map((ver) => (
                 <button
                   key={ver}
                   type="button"

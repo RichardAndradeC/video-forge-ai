@@ -16,7 +16,17 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from common import build_two_pass_loudnorm_filter, configure_utf8, find_ffmpeg, load_json, probe_media, run_cmd, validate_against_schema
+from common import (
+    build_two_pass_loudnorm_filter,
+    configure_utf8,
+    find_ffmpeg,
+    load_json,
+    probe_media,
+    read_render_manifest,
+    run_cmd,
+    validate_against_schema,
+    write_render_manifest,
+)
 from qa_check import run_media_qa
 
 
@@ -189,7 +199,28 @@ def concat_from_manifest(manifest_path: Path, out_path: Path, chapters_out: Path
         chapters_out.parent.mkdir(parents=True, exist_ok=True)
         chapters_out.write_text(chapters_text, encoding="utf-8")
 
-    return {"output": str(out_path), "clips_count": len(raw_items), "duration_sec": round(elapsed, 3), "chapters": chapters}
+    input_cap_states = [bool((read_render_manifest(src) or {}).get("captions_burned")) for src, _ in raw_items]
+    any_burned = any(input_cap_states)
+    mixed_captions = any_burned and not all(input_cap_states)
+    if mixed_captions:
+        print("[AVISO] concat misturou clipes com e sem legenda queimada nos manifestos .render.json.")
+    rm_path = write_render_manifest(
+        out_path,
+        viral_preset="off",
+        captions_burned=any_burned,
+        caption_style="propagated" if any_burned else None,
+        source="assemble_video",
+        extra={"mixed_captions": mixed_captions} if mixed_captions else None,
+    )
+
+    return {
+        "output": str(out_path),
+        "clips_count": len(raw_items),
+        "duration_sec": round(elapsed, 3),
+        "chapters": chapters,
+        "captions_burned": any_burned,
+        "render_manifest": str(rm_path),
+    }
 
 
 def compute_reframe_crop(src_w: int, src_h: int, target_w: int, target_h: int, focus_x: float = 0.5) -> tuple[int, int, int, int]:

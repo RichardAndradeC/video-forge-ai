@@ -29,8 +29,10 @@ from common import (
     probe_media,
     run_cmd,
     validate_against_schema,
+    write_render_manifest,
 )
 from qa_check import run_media_qa
+from storyboard_guard import check_storyboard
 from viral_preset import check_preset_consistency, resolve_viral_preset, sync_scene_durations_from_words
 
 
@@ -322,6 +324,8 @@ def render_storyboard(
     dry_run: bool = False,
     skip_qa: bool = False,
     qa_report_out: Path | None = None,
+    force: bool = False,
+    strict: bool = False,
 ) -> dict[str, Any]:
     preset_cfg = resolve_viral_preset(viral_preset, flow="comic")
     is_viral = preset_cfg["name"] != "off"
@@ -353,6 +357,13 @@ def render_storyboard(
             if eff_j_cut > 0:
                 warnings.append(f"J-cut visual comic ativo ({eff_j_cut:.2f}s; áudio e legenda intactos).")
 
+    guard_checks, guard_warnings = check_storyboard(sb, preset_cfg, has_words=bool(words), strict=strict)
+    warnings.extend(guard_warnings)
+    guard_failed = [c for c in guard_checks if not c["passed"]]
+    if guard_failed and not dry_run and not force:
+        details = "; ".join(f"{c['check']}: {c['detail']}" for c in guard_failed)
+        raise ValueError(f"Storyboard reprovado no portão pré-render: {details}")
+
     total_dur = round(sum(float(s["duration_sec"]) for s in scenes), 3)
     base_dir = storyboard_path.parent
     palette = sb["art_direction"]["palette"]
@@ -364,6 +375,9 @@ def render_storyboard(
         "fps": fps,
         "total_duration_sec": total_dur,
         "viral_preset": preset_cfg["name"],
+        "storyboard_passed": len(guard_failed) == 0,
+        "storyboard_checks": guard_checks,
+        "warnings": warnings,
         **( {"j_cut_sec": round(eff_j_cut, 3)} if eff_j_cut > 0 else {} ),
         "scenes": [
             {
@@ -509,16 +523,34 @@ def render_storyboard(
             if not cover_out.exists() or cover_out.stat().st_size == 0:
                 raise RuntimeError(f"FFmpeg não gerou a capa esperada: {cover_out}")
 
+    captions_burned = bool(full_karaoke_ass)
+    manifest_path = write_render_manifest(
+        out_mp4,
+        viral_preset=preset_cfg["name"],
+        captions_burned=captions_burned,
+        caption_style="kinetic_karaoke" if captions_burned else None,
+        storyboard=str(storyboard_path),
+        words=str(words_path) if (words_path and words_path.exists()) else None,
+        source="render_comic_reel",
+    )
+
     plan["has_libass"] = has_libass
     plan["used_modes"] = used_modes
     plan["warnings"] = warnings
+    plan["captions_burned"] = captions_burned
+    plan["render_manifest"] = str(manifest_path)
     plan["output"] = str(out_mp4)
-    if not skip_qa:
+    if skip_qa:
+        print("[AVISO] --skip-qa ativado: auditoria técnica e visual (Portão 5) foi PULADA (apenas rascunho).", file=sys.stderr)
+    else:
         plan["qa"] = run_media_qa(
             out_mp4,
             expected_format="9:16" if height > width else "16:9" if width > height else "1:1",
             target_lufs=-14.0,
             report_out=qa_report_out,
+            render_manifest_path=manifest_path,
+            strict=strict,
+            warnings=guard_warnings,
         )
     return plan
 
@@ -535,26 +567,37 @@ def main() -> int:
     parser.add_argument("--j-cut-sec", type=float, default=None, help="J-cut visual comic (0.0–0.40s; desloca só o corte visual).")
     parser.add_argument("--dry-run", action="store_true", help="Mostra o plano de cenas sem renderizar.")
     parser.add_argument("--skip-qa", action="store_true", help="Pula a auditoria QA automática (Portão 5).")
-    parser.add_argument("--force", action="store_true", help="Permite exit code 0 mesmo se o QA reprovar (apenas rascunho).")
+    parser.add_argument("--strict", action="store_true", help="Transforma warnings (ex.: capa vazia) em reprovação.")
+    parser.add_argument("--force", action="store_true", help="Permite continuar/exit 0 mesmo se o guard ou QA reprovarem (apenas rascunho).")
     parser.add_argument("--qa-report", default=None, help="Salva relatório JSON do QA neste caminho.")
     args = parser.parse_args()
 
-    result = render_storyboard(
-        Path(args.storyboard).resolve(),
-        Path(args.out).resolve(),
-        audio_path=Path(args.audio).resolve() if args.audio else None,
-        words_path=Path(args.words).resolve() if args.words else None,
-        cover_out=Path(args.cover_out).resolve() if args.cover_out else None,
-        viral_preset=args.viral_preset,
-        j_cut_sec=args.j_cut_sec,
-        dry_run=args.dry_run,
-        skip_qa=args.skip_qa,
-        qa_report_out=Path(args.qa_report).resolve() if args.qa_report else None,
-    )
+    try:
+        result = render_storyboard(
+            Path(args.storyboard).resolve(),
+            Path(args.out).resolve(),
+            audio_path=Path(args.audio).resolve() if args.audio else None,
+            words_path=Path(args.words).resolve() if args.words else None,
+            cover_out=Path(args.cover_out).resolve() if args.cover_out else None,
+            viral_preset=args.viral_preset,
+            j_cut_sec=args.j_cut_sec,
+            dry_run=args.dry_run,
+            skip_qa=args.skip_qa,
+            qa_report_out=Path(args.qa_report).resolve() if args.qa_report else None,
+            force=args.force,
+            strict=args.strict,
+        )
+    except ValueError as exc:
+        print(f"[ERRO] {exc}", file=sys.stderr)
+        return 1
+
     for msg in result.get("warnings", []):
         if str(msg).startswith("Inconsistência de preset:"):
             print(f"[AVISO] {msg}", file=sys.stderr)
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.dry_run and not result.get("storyboard_passed", True) and not args.force:
+        print("[GUARD] Storyboard reprovado (pré-render): corrija as falhas acima ou use --force para rascunho.", file=sys.stderr)
+        return 1
     qa = result.get("qa")
     if qa and not qa.get("passed") and not args.force:
         print("[QA] Bloqueado (Portão 5): corrija as falhas acima ou use --force para rascunho.")

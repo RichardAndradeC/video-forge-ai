@@ -32,8 +32,9 @@ Acione esta skill sempre que o pedido envolver:
 4. **Capa Bold e Render 2.5D (`scripts/build_comic_cover.py` + `scripts/render_comic_reel.py`):**
    - O renderizador aplica paralaxe 2.5D (quando houver `bg_layer` + `fg_layer`), `zoom_in`, `zoom_out`, `pan_left`, `pan_right`, `punch_shake`, `hold_breathe`, `flash_in`, linhas de ação e título de capa bold itálico com contorno grosso via `libass`.
    - Use `--cover-out out/capa.png` para exportar a miniatura pronta.
-5. **Legendas e QA Visual:**
-   - Queime legendas karaokê seguras com `scripts/ass_captions.py` (respeitando o espaço inferior `>= 380px`), gere folha de quadros com `scripts/contact_sheet.py` e valide `bt709` / `yuv420p` / `-14 LUFS` com `scripts/qa_check.py`.
+5. **Legendas, Portão Pré-Render e QA Visual:**
+   - Siga as regras de [`AGENTS.md`](../../AGENTS.md) ("Regras de Produção Anti-Erro"): não coloque `flash_in` na cena 1, deixe `comic_caption` vazio com preset viral ativo (`storyboard_guard.py`) e confira `<video>.render.json` antes de rodar `ass_captions.py` (se `captions_burned: true`, não queime legenda novamente).
+   - O `render_comic_reel.py` já executa `qa_check.py` (incluindo checagens de frame em `t=0`, `0,5s`, meio e fim + folha `<video>.folha.png` com frame `0`). Para entrega final, rode com `--strict` e revise o relatório JSON.
 
 ## Regra de Honestidade
 - Nunca prometa que o código Python/FFmpeg puro "desenha anatomia estilo anime" sozinho sem imagens ou SVGs; quando não houver gerador de imagem disponível no ambiente, entregue o MP4 em fallback procedural **e** o pacote `prompts_quadros.md` pronto para gerar as ilustrações na sua IA ou ComfyUI local e re-renderizar com um único comando.

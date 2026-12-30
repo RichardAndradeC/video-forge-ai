@@ -36,6 +36,7 @@ def build_pipeline_steps(
     skip_preview: bool = False,
     skip_qa: bool = False,
     auto: bool = False,
+    strict: bool = False,
 ) -> list[dict[str, object]]:
     project = load_json(project_path)
     voice = project.get("voice", {})
@@ -120,20 +121,24 @@ def build_pipeline_steps(
     )
 
     if not skip_qa:
+        qa_cmd = [
+            sys.executable,
+            str(SCRIPTS_DIR / "qa_check.py"),
+            str(out_mp4),
+            "--format", str(project.get("format", "9:16")),
+            "--target-lufs", str(project.get("target_lufs", -14.0)),
+            "--sfx-map", str(audio_dir / "sfx_map.json"),
+            "--words", str(audio_dir / "palavras.json"),
+            "--render-manifest", f"{out_mp4}.render.json",
+            "--report-out", str(work_dir / "qa_report.json"),
+        ]
+        if strict:
+            qa_cmd.append("--strict")
         steps.append(
             {
                 "id": "qa",
-                "label": "Auditoria técnica automática (Portão 5)",
-                "cmd": [
-                    sys.executable,
-                    str(SCRIPTS_DIR / "qa_check.py"),
-                    str(out_mp4),
-                    "--format", str(project.get("format", "9:16")),
-                    "--target-lufs", str(project.get("target_lufs", -14.0)),
-                    "--sfx-map", str(audio_dir / "sfx_map.json"),
-                    "--words", str(audio_dir / "palavras.json"),
-                    "--report-out", str(work_dir / "qa_report.json"),
-                ],
+                "label": "Auditoria técnica e visual automática (Portão 5)",
+                "cmd": qa_cmd,
             }
         )
     return steps
@@ -150,8 +155,12 @@ def main() -> int:
     parser.add_argument("--auto", action="store_true", help="Modo autônomo: pula pausas nos portões gratuitos/locais.")
     parser.add_argument("--skip-preview", action="store_true")
     parser.add_argument("--skip-qa", action="store_true")
+    parser.add_argument("--strict", action="store_true", help="Transforma warnings do QA em reprovação.")
     parser.add_argument("--dry-run", action="store_true", help="Mostra o plano de execução sem rodar.")
     args = parser.parse_args()
+
+    if args.skip_qa:
+        print("[AVISO] --skip-qa ativado: auditoria técnica e visual (Portão 5) foi PULADA (apenas rascunho).", file=sys.stderr)
 
     steps = build_pipeline_steps(
         project_path=Path(args.project).resolve(),
@@ -162,6 +171,7 @@ def main() -> int:
         skip_preview=args.skip_preview,
         skip_qa=args.skip_qa,
         auto=args.auto,
+        strict=args.strict,
     )
 
     if args.dry_run:

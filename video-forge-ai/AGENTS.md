@@ -74,3 +74,12 @@ analytics-optimizer → atualiza analytics/learnings.md para os próximos vídeo
 3. No Windows, invoque scripts via Git Bash ou use os wrappers `.cmd` em `plugins/video-forge-ai/bin/`.
 4. Mantenha `analytics/learnings.md` livre de segredos ou dados pessoais sensíveis.
 5. Nunca conecte APIs externas pagas sem confirmação explícita: no modo `comic_story_2d`, priorize imagem nativa da própria IA, SVG em camadas, ComfyUI local ou fallback procedural.
+
+## Regras de Produção Anti-Erro (Portão Visual & Manifesto)
+1. **Gancho vivo no frame 1:** nunca use `flash_in`, fade-in branco/preto ou capa morta na cena 1 (`no_flash_first_scene`, `first_frame_not_blank`, `hook_frame_has_content`).
+2. **Legenda queimada exatamente uma vez:** o render com preset viral (`render_comic_reel.py`) e o `minidrama_pipeline.py` com `palavras.json` já queimam legenda e gravam `<video>.render.json` com `captions_burned: true`. Nunca queime `.ass` novamente por cima sem checar o manifesto (ou usar `--force` conscientemente).
+3. **Sem caixa sobre legenda cinética:** mantenha `comic_caption` vazio quando o preset ativar legenda cinética com `palavras.json` (`comic_caption_vs_kinetic`).
+4. **Preset consistente nas 3 etapas:** use o mesmo `--viral-preset` em `generate_voice.py`, `build_audio.py` e `render_comic_reel.py` (o check cruzado avisa em `stderr` se divergir).
+5. **Entrega só com QA aprovado + folha de quadros:** toda entrega exige `qa_check.py` (recomendado `--strict` na versão final) aprovado e conferência da folha `<video>.folha.png` contendo o frame `0`.
+6. **Nome honesto para intermediários:** nunca chame um arquivo com legenda queimada de `*-sem-legenda.mp4`; padronize intermediários como `render_bruto.mp4` e reserve o nome final apenas para o arquivo aprovado.
+

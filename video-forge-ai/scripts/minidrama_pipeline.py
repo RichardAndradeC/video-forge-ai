@@ -1473,12 +1473,27 @@ def assemble_episode(
         save_json(scene_plan_path, scene_plan)
         result["scene_plan_json"] = str(scene_plan_path)
 
+    captions_burned = bool(full_ass_text)
+    from common import write_render_manifest
+
+    manifest_out = write_render_manifest(
+        out_mp4,
+        viral_preset=preset_cfg["name"],
+        captions_burned=captions_burned,
+        caption_style=("kinetic_karaoke" if preset_cfg["kinetic_captions"] else "karaoke") if captions_burned else None,
+        words=str(words_path) if words_path else None,
+        source="minidrama_pipeline",
+    )
+    result["captions_burned"] = captions_burned
+    result["render_manifest"] = str(manifest_out)
+
     if not skip_qa:
         qa_report = run_media_qa(
             out_mp4,
             expected_format=eff_format,
             target_lufs=target_lufs,
             report_out=base_dir / "qa_report.json",
+            render_manifest_path=manifest_out,
         )
         result["qa"] = qa_report
 

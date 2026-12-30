@@ -215,6 +215,54 @@ def save_json(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def render_manifest_path(video_path: Path) -> Path:
+    """Caminho padrão do manifesto sidecar: `<video.mp4>.render.json`."""
+    return Path(f"{video_path}.render.json")
+
+
+def read_render_manifest(video_path: Path) -> dict[str, Any] | None:
+    """Lê `<video>.render.json` se existir e for um objeto JSON válido."""
+    mp = render_manifest_path(video_path)
+    if not mp.is_file():
+        return None
+    try:
+        data = load_json(mp)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def write_render_manifest(
+    video_path: Path,
+    *,
+    viral_preset: str = "off",
+    captions_burned: bool,
+    caption_style: str | None = None,
+    storyboard: str | None = None,
+    words: str | None = None,
+    source: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> Path:
+    """Grava `<video>.render.json` com estado explícito de legenda queimada e timestamp UTC."""
+    from datetime import datetime, timezone
+
+    payload: dict[str, Any] = {
+        "viral_preset": str(viral_preset or "off"),
+        "captions_burned": bool(captions_burned),
+        "caption_style": caption_style if captions_burned else None,
+        "storyboard": storyboard,
+        "words": words,
+        "rendered_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+    }
+    if source:
+        payload["source"] = source
+    if extra:
+        payload.update(extra)
+    mp = render_manifest_path(video_path)
+    save_json(mp, payload)
+    return mp
+
+
 def _validate_schema_fallback(value: Any, schema: dict[str, Any], path: str = "$") -> list[str]:
     """Validação estrutural recursiva mínima usada quando `jsonschema` não está instalado."""
     errors: list[str] = []

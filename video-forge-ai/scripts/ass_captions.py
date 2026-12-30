@@ -234,7 +234,27 @@ def build_ass_karaoke(
     return header + "\n" + "\n".join(events) + "\n"
 
 
-def burn_ass_into_video(video_path: Path, ass_path: Path, out_mp4: Path, *, fonts_dir: Path | None = None) -> None:
+def burn_ass_into_video(
+    video_path: Path,
+    ass_path: Path,
+    out_mp4: Path,
+    *,
+    fonts_dir: Path | None = None,
+    force: bool = False,
+    viral_preset: str = "off",
+    caption_style: str = "karaoke",
+    words: str | None = None,
+) -> None:
+    from common import read_render_manifest, write_render_manifest
+
+    manifest = read_render_manifest(video_path)
+    if manifest and manifest.get("captions_burned") is True and not force:
+        preset_name = manifest.get("viral_preset", "desconhecido")
+        raise RuntimeError(
+            f"Este vídeo já tem legenda queimada pelo render (preset {preset_name}); "
+            "queimar de novo duplica a legenda — use --force para ignorar."
+        )
+
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
         raise RuntimeError("FFmpeg não encontrado.")
@@ -270,6 +290,14 @@ def burn_ass_into_video(video_path: Path, ass_path: Path, out_mp4: Path, *, font
         ],
         check=True,
     )
+    write_render_manifest(
+        out_mp4,
+        viral_preset=viral_preset,
+        captions_burned=True,
+        caption_style=caption_style,
+        words=words,
+        source="ass_captions",
+    )
 
 
 def main() -> int:
@@ -279,12 +307,13 @@ def main() -> int:
     parser.add_argument("--out-ass", required=True, help="Caminho do arquivo .ass de saída.")
     parser.add_argument("--format", choices=["9:16", "16:9"], default="9:16")
     parser.add_argument("--highlight", default=None)
-    parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica"], default="off")
+    parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica", "ritmo_narracao"], default="off")
     parser.add_argument("--flow", choices=["generic", "doc", "comic", "minidrama", "podcast"], default="generic")
     parser.add_argument("--kinetic", action="store_true", help="Ativa pop de bloco e destaque pontual de power word.")
     parser.add_argument("--power-hex", default=None, help="Cor hex da power word (ex.: #FF6B6B ou #7CFC9A).")
     parser.add_argument("--burn-video", default=None, help="MP4 opcional para queimar a legenda.")
     parser.add_argument("--out-video", default=None, help="MP4 de saída com legenda queimada.")
+    parser.add_argument("--force", action="store_true", help="Ignora trava de legenda já queimada no manifesto .render.json.")
     args = parser.parse_args()
 
     inp = Path(args.input).resolve()
@@ -319,10 +348,19 @@ def main() -> int:
     print(f"[OK] Legenda ASS salva: {ass_path} ({len(words)} palavras, kinetic={is_kinetic}).")
 
     if args.burn_video and args.out_video:
-        burn_ass_into_video(Path(args.burn_video).resolve(), ass_path, Path(args.out_video).resolve())
+        burn_ass_into_video(
+            Path(args.burn_video).resolve(),
+            ass_path,
+            Path(args.out_video).resolve(),
+            force=args.force,
+            viral_preset=args.viral_preset,
+            caption_style="kinetic_karaoke" if is_kinetic else "karaoke",
+            words=str(inp) if inp.suffix.lower() == ".json" else None,
+        )
         print(f"[OK] Legenda queimada em: {args.out_video}")
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
