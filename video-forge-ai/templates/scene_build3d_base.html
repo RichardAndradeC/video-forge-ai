@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>video-forge-ai · build3d</title>
+  <!-- VF_BUILD3D_CONFIG -->
+  <style>
+    @font-face {
+      font-family: "VF_Oswald";
+      src: url("./fonts/Oswald[wght].ttf") format("truetype");
+      font-weight: 400 700;
+      font-style: normal;
+      font-display: block;
+    }
+    @font-face {
+      font-family: "VF_Anton";
+      src: url("./fonts/Anton-Regular.ttf") format("truetype");
+      font-weight: 400;
+      font-style: normal;
+      font-display: block;
+    }
+    @font-face {
+      font-family: "VF_Inter";
+      src: url("./fonts/Inter[opsz,wght].ttf") format("truetype");
+      font-weight: 400 800;
+      font-style: normal;
+      font-display: block;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #A9CBE8;
+      font-family: "VF_Inter", sans-serif;
+    }
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+    #webgl {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #vignette {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 42%, rgba(0,0,0,0) 56%, rgba(16,24,36,0.22) 100%);
+    }
+    #danger-wash {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      border: 14px solid rgba(224, 79, 62, 0.85);
+      background: radial-gradient(circle at 50% 45%, rgba(224,79,62,0) 55%, rgba(224,79,62,0.18) 100%);
+    }
+    #hook-card {
+      position: absolute;
+      left: 50%;
+      top: 108px;
+      transform: translateX(-50%);
+      text-align: center;
+      pointer-events: none;
+      opacity: 0;
+      width: 88%;
+      max-width: 940px;
+    }
+    #hook-card .top {
+      font-family: "VF_Anton", sans-serif;
+      font-size: 74px;
+      line-height: 0.98;
+      letter-spacing: 1px;
+      color: #FFFFFF;
+      text-transform: uppercase;
+      -webkit-text-stroke: 4px #11161C;
+      text-shadow: 0 8px 0 rgba(17, 22, 28, 0.65);
+    }
+    #hook-card .accent {
+      font-family: "VF_Anton", sans-serif;
+      font-size: 62px;
+      line-height: 1.04;
+      letter-spacing: 1px;
+      color: #F5B82E;
+      text-transform: uppercase;
+      -webkit-text-stroke: 4px #11161C;
+      text-shadow: 0 7px 0 rgba(17, 22, 28, 0.65);
+      margin-top: 6px;
+    }
+    #label-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    #connector-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    #part-label {
+      position: absolute;
+      left: 50%;
+      top: 24%;
+      transform: translate(-50%, -50%);
+      background: rgba(18, 24, 32, 0.94);
+      border: 4px solid #F5B82E;
+      border-radius: 18px;
+      padding: 16px 28px;
+      text-align: center;
+      min-width: 280px;
+      max-width: 780px;
+      box-shadow: 0 12px 26px rgba(10, 16, 24, 0.36);
+      opacity: 0;
+    }
+    #part-label .title {
+      font-family: "VF_Oswald", sans-serif;
+      font-weight: 700;
+      font-size: 50px;
+      line-height: 1.02;
+      letter-spacing: 1.5px;
+      color: #F8FAFC;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    #part-label .metric {
+      display: inline-block;
+      margin-top: 8px;
+      padding: 6px 16px;
+      border-radius: 10px;
+      font-family: "VF_Inter", sans-serif;
+      font-weight: 800;
+      font-size: 30px;
+      letter-spacing: 0.6px;
+      color: #10151B;
+      background: #F5B82E;
+      text-transform: uppercase;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="webgl"></canvas>
+    <div id="vignette"></div>
+    <div id="danger-wash"></div>
+    <div id="hook-card">
+      <div class="top"></div>
+      <div class="accent"></div>
+    </div>
+    <div id="label-layer">
+      <svg id="connector-svg" viewBox="0 0 1080 1920" preserveAspectRatio="none">
+        <line id="connector-line" x1="540" y1="420" x2="540" y2="700" stroke="#F8FAFC" stroke-width="5" stroke-dasharray="10 8" opacity="0" />
+        <circle id="connector-dot" cx="540" cy="700" r="10" fill="#F5B82E" stroke="#121820" stroke-width="4" opacity="0" />
+      </svg>
+      <div id="part-label">
+        <div class="title"></div>
+        <div class="metric"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from "./vendor/three/three.module.js";
+
+    const CFG = window.__BUILD3D_CONFIG__ || {
+      storyboard: {
+        width: 1080,
+        height: 1920,
+        fps: 30,
+        palette: {
+          sky_hex: "#A9CBE8",
+          horizon_hex: "#DCE8F2",
+          ground_hex: "#7E9A62",
+          accent_hex: "#F5B82E",
+          danger_hex: "#E04F3E",
+          ok_hex: "#2AA876",
+          label_bg_hex: "#121820",
+          label_text_hex: "#F8FAFC"
+        },
+        caption_zone: { margin_v: 380, band_height_px: 220 },
+        scene: { seed: 20261231, environment: "outdoor_yard", ground_size: 90, exposure: 1.08, fog_near: 28, fog_far: 78, rain: true },
+        beats: []
+      },
+      timeline: []
+    };
+
+    const SB = CFG.storyboard;
+    const PAL = SB.palette || {};
+    const SCENE_CFG = SB.scene || {};
+    const WIDTH = Number(SB.width || 1080);
+    const HEIGHT = Number(SB.height || 1920);
+    const CAP_ZONE = SB.caption_zone || { margin_v: 380, band_height_px: 220 };
+    const CAPTION_TOP_Y = HEIGHT - Number(CAP_ZONE.margin_v || 380) - Number(CAP_ZONE.band_height_px || 220);
+
+    // PRNG deterministico com semente (Mulberry32) — sem aleatoriedade ou relogio do sistema
+    function createRng(seed) {
+      let s = (seed >>> 0) || 1;
+      return function next() {
+        s = (s + 0x6D2B79F5) >>> 0;
+        let t = Math.imul(s ^ (s >>> 15), 1 | s);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    const baseRng = createRng(Number(SCENE_CFG.seed || 20261231));
+
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+    const easeOutBack = (x) => {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+    };
+
+    // Detect software WebGL by renderer string (used only for cost, never scene content)
+    const isSoftwareGl = (() => {
+      const probeCanvas = document.createElement("canvas");
+      const gl = probeCanvas.getContext("webgl2") || probeCanvas.getContext("webgl");
+      if (!gl) return true;
+      const ext = gl.getExtension("WEBGL_debug_renderer_info");
+      const gpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+      const lose = gl.getExtension("WEBGL_lose_context");
+      if (lose) lose.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+
+    const canvas = document.getElementById("webgl");
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: !isSoftwareGl,
+      powerPreference: "high-performance",
+      preserveDrawingBuffer: true
+    });
+    renderer.setSize(WIDTH, HEIGHT, false);
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = Number(SCENE_CFG.exposure || 1.08);
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    const skyColor = new THREE.Color(PAL.sky_hex || "#A9CBE8");
+    const horizonColor = new THREE.Color(PAL.horizon_hex || "#DCE8F2");
+    const groundColor = new THREE.Color(PAL.ground_hex || "#7E9A62");
+    scene.background = horizonColor;
+    scene.fog = new THREE.Fog(horizonColor, Number(SCENE_CFG.fog_near || 28), Number(SCENE_CFG.fog_far || 78));
+
+    const camera = new THREE.PerspectiveCamera(42, WIDTH / HEIGHT, 0.2, 180);
+    camera.position.set(14.5, 9.5, 16.5);
+    camera.lookAt(0, 2.2, 0);
+
+    // Procedural sky dome gradient (zero external assets)
+    function buildSkyDome() {
+      const skyGeo = new THREE.SphereGeometry(96, 24, 16);
+      const skyCanvas = document.createElement("canvas");
+      skyCanvas.width = 4;
+      skyCanvas.height = 256;
+      const ctx = skyCanvas.getContext("2d");
+      const grad = ctx.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0.0, PAL.sky_hex || "#6DA4D8");
+      grad.addColorStop(0.48, PAL.horizon_hex || "#DCE8F2");
+      grad.addColorStop(0.55, PAL.horizon_hex || "#DCE8F2");
+      grad.addColorStop(1.0, PAL.ground_hex || "#7E9A62");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 4, 256);
+      const tex = new THREE.CanvasTexture(skyCanvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false });
+      return new THREE.Mesh(skyGeo, mat);
+    }
+    scene.add(buildSkyDome());
+
+    // Studio warm/cool 3-point lighting rig
+    const hemi = new THREE.HemisphereLight(0xB8D8FF, 0x5C5343, 0.92);
+    hemi.position.set(0, 30, 0);
+    scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xFFF3DE, 1.55);
+    keyLight.position.set(16, 26, 14);
+    keyLight.castShadow = !isSoftwareGl;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.left = -18;
+    keyLight.shadow.camera.right = 18;
+    keyLight.shadow.camera.top = 18;
+    keyLight.shadow.camera.bottom = -18;
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 70;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.03;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0xC5E0FF, 0.55);
+    rimLight.position.set(-14, 12, -16);
+    scene.add(rimLight);
+
+    // Procedural textures (SRGBColorSpace + maxAnisotropy)
+    const maxAniso = renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1;
+
+    function makeGridTexture(baseHex, lineHex, size = 256, step = 32) {
+      const c = document.createElement("canvas");
+      c.width = size;
+      c.height = size;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, size, size);
+      const tRng = createRng(7711);
+      for (let i = 0; i < 160; i++) {
+        ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.035)" : "rgba(0,0,0,0.035)";
+        ctx.fillRect(tRng() * size, tRng() * size, 10 + tRng() * 22, 10 + tRng() * 22);
+      }
+      ctx.strokeStyle = lineHex;
+      ctx.lineWidth = 2;
+      for (let x = 0; x <= size; x += step) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, size); ctx.stroke();
+      }
+      for (let y = 0; y <= size; y += step) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size, y); ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = maxAniso;
+      return tex;
+    }
+
+    function makeRoofTexture(hex) {
+      const c = document.createElement("canvas");
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = hex;
+      ctx.fillRect(0, 0, 256, 256);
+      for (let y = 0; y < 256; y += 24) {
+        ctx.fillStyle = "rgba(0,0,0,0.12)";
+        ctx.fillRect(0, y, 256, 4);
+        ctx.fillStyle = "rgba(255,255,255,0.07)";
+        ctx.fillRect(0, y + 4, 256, 3);
+      }
+      for (let x = 0; x < 256; x += 28) {
+        ctx.fillStyle = "rgba(0,0,0,0.08)";
+        ctx.fillRect(x, 0, 2, 256);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(2, 2);
+      tex.anisotropy = maxAniso;
+      return tex;
+    }
+
+    function makeContactShadowTexture() {
+      const c = document.createElement("canvas");
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext("2d");
+      const g = ctx.createRadialGradient(128, 128, 18, 128, 128, 124);
+      g.addColorStop(0, "rgba(20, 28, 22, 0.34)");
+      g.addColorStop(0.55, "rgba(20, 28, 22, 0.14)");
+      g.addColorStop(1, "rgba(20, 28, 22, 0.0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 256, 256);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    // Extended outdoor terrain + natural perimeter trees & rocks (never boxed in a void)
+    const groundSize = Number(SCENE_CFG.ground_size || 90);
+    const groundTex = makeGridTexture(PAL.ground_hex || "#7E9A62", "rgba(255,255,255,0.09)");
+    groundTex.repeat.set(groundSize / 8, groundSize / 8);
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(groundSize, groundSize),
+      new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.92, metalness: 0.02 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.02;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Subtle soft contact grounding plane under the hero area
+    const contactShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, 18),
+      new THREE.MeshBasicMaterial({ map: makeContactShadowTexture(), transparent: true, depthWrite: false, opacity: 0.72 })
+    );
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.set(1.2, 0.01, 0.8);
+    scene.add(contactShadow);
+
+    // Perimeter low-poly trees (InstancedMesh with seeded ±15% scale + color tint)
+    function buildPerimeterFlora() {
+      const count = 26;
+      const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 1.8, 6);
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6D4E37, roughness: 0.92 });
+      const crownGeo = new THREE.DodecahedronGeometry(1.15, 0);
+      const crownMat = new THREE.MeshStandardMaterial({ color: 0xFFFFFF, roughness: 0.82, flatShading: true });
+      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
+      const crowns = new THREE.InstancedMesh(crownGeo, crownMat, count);
+      trunks.castShadow = crowns.castShadow = !isSoftwareGl;
+      const dummy = new THREE.Object3D();
+      const tint = new THREE.Color();
+      const greens = [0x4E7D44, 0x5B8A4E, 0x3F6C3D, 0x6B9552];
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + (baseRng() - 0.5) * 0.25;
+        const dist = 16.5 + baseRng() * 16.0;
+        const x = Math.cos(ang) * dist;
+        const z = Math.sin(ang) * dist - 2.0;
+        const s = 0.85 + baseRng() * 0.35;
+        dummy.position.set(x, 0.9 * s, z);
+        dummy.rotation.set(0, baseRng() * Math.PI * 2, 0);
+        dummy.scale.set(s, s, s);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(x, 2.35 * s, z);
+        dummy.scale.set(s * (0.9 + baseRng() * 0.22), s * (0.95 + baseRng() * 0.25), s * (0.9 + baseRng() * 0.22));
+        dummy.updateMatrix();
+        crowns.setMatrixAt(i, dummy.matrix);
+        tint.setHex(greens[Math.floor(baseRng() * greens.length)]);
+        crowns.setColorAt(i, tint);
+      }
+      trunks.computeBoundingSphere();
+      crowns.computeBoundingSphere();
+      crowns.instanceColor.needsUpdate = true;
+      const g = new THREE.Group();
+      g.add(trunks, crowns);
+      return g;
+    }
+    scene.add(buildPerimeterFlora());
+
+    // Pre-allocated animation helpers (zero GC in renderAt)
+    const _vA = new THREE.Vector3();
+    const _vB = new THREE.Vector3();
+    const _proj = new THREE.Vector3();
+    const _box = new THREE.Box3();
+    const _center = new THREE.Vector3();
+
+    // Dynamic handles updated inside renderAt(t)
+    const dynamicHandles = {
+      rainInstanced: null,
+      rainSeeds: [],
+      debrisInstanced: null,
+      debrisSeeds: [],
+      tankWaterMesh: null,
+      tankWaterMaxH: 2.35,
+      dirtMesh: null,
+      dirtMaxH: 1.45,
+      floatBall: null,
+      pumpRotor: null,
+      dripDrops: []
+    };
+
+    // Helper: create Mesh with cast/receive shadow flags
+    function mkMesh(geo, mat, px = 0, py = 0, pz = 0) {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(px, py, pz);
+      m.castShadow = !isSoftwareGl;
+      m.receiveShadow = true;
+      return m;
+    }
+
+    // Composite procedural builders (3–12 parts each, bottom-center pivoted on ground)
+    const BUILDERS = {
+      ground_pad(spec) {
+        const g = new THREE.Group();
+        const padTex = makeGridTexture("#CBD2D9", "rgba(50,60,72,0.14)", 256, 32);
+        padTex.repeat.set(4, 3);
+        const gravel = mkMesh(new THREE.BoxGeometry(15.2, 0.14, 11.4), new THREE.MeshStandardMaterial({ color: 0x9AA0A6, roughness: 0.96 }), 1.2, 0.07, 1.0);
+        const slab = mkMesh(new THREE.BoxGeometry(13.6, 0.22, 9.8), new THREE.MeshStandardMaterial({ map: padTex, roughness: 0.86, metalness: 0.04 }), 1.2, 0.11, 1.0);
+        slab.material.polygonOffset = true;
+        slab.material.polygonOffsetFactor = -1;
+        slab.material.polygonOffsetUnits = -1;
+        const curbMat = new THREE.MeshStandardMaterial({ color: 0x7A838C, roughness: 0.82 });
+        const curbF = mkMesh(new THREE.BoxGeometry(13.9, 0.26, 0.24), curbMat, 1.2, 0.13, 5.92);
+        const curbB = mkMesh(new THREE.BoxGeometry(13.9, 0.26, 0.24), curbMat, 1.2, 0.13, -3.92);
+        g.add(gravel, slab, curbF, curbB);
+        return g;
+      },
+
+      house(spec) {
+        const g = new THREE.Group();
+        const wallColor = spec.color || "#EAE2D3";
+        const roofColor = spec.accent_color || "#B85C3A";
+        const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.88, metalness: 0.02 });
+        const plinthMat = new THREE.MeshStandardMaterial({ color: 0x8F9499, roughness: 0.92 });
+        const roofMat = new THREE.MeshStandardMaterial({ map: makeRoofTexture(roofColor), roughness: 0.62, metalness: 0.08 });
+        const trimMat = new THREE.MeshStandardMaterial({ color: 0x3D4652, roughness: 0.48, metalness: 0.22 });
+        const glassMat = new THREE.MeshStandardMaterial({ color: 0x7DB7E8, roughness: 0.16, metalness: 0.42 });
+        const doorMat = new THREE.MeshStandardMaterial({ color: 0x6E4730, roughness: 0.72 });
+
+        // Foundation plinth + main walls
+        g.add(mkMesh(new THREE.BoxGeometry(6.8, 0.42, 6.2), plinthMat, 0, 0.21, 0));
+        g.add(mkMesh(new THREE.BoxGeometry(6.4, 3.1, 5.8), wallMat, 0, 1.85, 0));
+
+        // Gable roof via extruded triangular profile
+        const shape = new THREE.Shape();
+        shape.moveTo(-3.8, 0);
+        shape.lineTo(0, 2.25);
+        shape.lineTo(3.8, 0);
+        shape.closePath();
+        const roofGeo = new THREE.ExtrudeGeometry(shape, { depth: 6.5, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: 1 });
+        roofGeo.translate(0, 0, -3.25);
+        const roof = mkMesh(roofGeo, roofMat, 0, 3.34, 0);
+        g.add(roof);
+
+        // Ridge cap + front door + porch step + windows
+        g.add(mkMesh(new THREE.BoxGeometry(0.28, 0.22, 6.72), trimMat, 0, 5.62, 0));
+        g.add(mkMesh(new THREE.BoxGeometry(1.1, 2.0, 0.14), doorMat, -1.4, 1.4, 2.92));
+        g.add(mkMesh(new THREE.BoxGeometry(1.5, 0.22, 0.8), plinthMat, -1.4, 0.31, 3.22));
+        g.add(mkMesh(new THREE.BoxGeometry(1.55, 1.25, 0.12), trimMat, 1.2, 2.05, 2.92));
+        g.add(mkMesh(new THREE.BoxGeometry(1.32, 1.02, 0.15), glassMat, 1.2, 2.05, 2.93));
+        g.add(mkMesh(new THREE.BoxGeometry(0.12, 1.25, 1.55), trimMat, 3.22, 2.05, -0.4));
+        g.add(mkMesh(new THREE.BoxGeometry(0.15, 1.02, 1.32), glassMat, 3.23, 2.05, -0.4));
+        // Chimney
+        g.add(mkMesh(new THREE.BoxGeometry(0.7, 1.5, 0.7), plinthMat, -1.9, 4.9, -1.6));
+        g.add(mkMesh(new THREE.BoxGeometry(0.86, 0.16, 0.86), trimMat, -1.9, 5.68, -1.6));
+        return g;
+      },
+
+      gutter(spec) {
+        const g = new THREE.Group();
+        const metalMat = new THREE.MeshStandardMaterial({
+          color: spec.color || "#5C6873",
+          metalness: Number(spec.metalness ?? 0.65),
+          roughness: Number(spec.roughness ?? 0.32)
+        });
+        const darkMat = new THREE.MeshStandardMaterial({ color: 0x2F3740, metalness: 0.72, roughness: 0.42 });
+        const trough = mkMesh(new THREE.BoxGeometry(0.32, 0.22, 6.4), metalMat, 0, 0.11, 0);
+        trough.rotation.x = 0.025; // visual 1% slope hint
+        const innerWater = mkMesh(new THREE.BoxGeometry(0.22, 0.08, 6.2), new THREE.MeshStandardMaterial({ color: 0x4EA6D9, roughness: 0.12, metalness: 0.2 }), 0, 0.2, 0);
+        innerWater.rotation.x = 0.025;
+        g.add(trough, innerWater);
+        for (let i = -2; i <= 2; i++) {
+          g.add(mkMesh(new THREE.BoxGeometry(0.42, 0.08, 0.12), darkMat, -0.04, 0.2, i * 1.35));
+        }
+        g.add(mkMesh(new THREE.BoxGeometry(0.38, 0.28, 0.12), darkMat, 0, 0.12, -3.22));
+        return g;
+      },
+
+      downspout(spec) {
+        const g = new THREE.Group();
+        const mat = new THREE.MeshStandardMaterial({
+          color: spec.color || "#6D7984",
+          metalness: Number(spec.metalness ?? 0.55),
+          roughness: Number(spec.roughness ?? 0.36)
+        });
+        const strapMat = new THREE.MeshStandardMaterial({ color: 0x2E353D, metalness: 0.75, roughness: 0.45 });
+        const pipe = mkMesh(new THREE.CylinderGeometry(0.11, 0.11, 3.05, 10), mat, 0, 1.52, 0);
+        const elbowTop = mkMesh(new THREE.BoxGeometry(0.28, 0.28, 0.28), strapMat, 0, 3.02, -0.08);
+        const collarMid = mkMesh(new THREE.TorusGeometry(0.135, 0.03, 6, 12), strapMat, 0, 1.9, 0);
+        collarMid.rotation.x = Math.PI / 2;
+        const collarLow = mkMesh(new THREE.TorusGeometry(0.135, 0.03, 6, 12), strapMat, 0, 0.85, 0);
+        collarLow.rotation.x = Math.PI / 2;
+        const tee = mkMesh(new THREE.CylinderGeometry(0.12, 0.12, 0.85, 10), mat, 0.42, 2.25, 0);
+        tee.rotation.z = Math.PI / 2;
+        g.add(pipe, elbowTop, collarMid, collarLow, tee);
+        return g;
+      },
+
+      first_flush(spec) {
+        const g = new THREE.Group();
+        const bodyMat = new THREE.MeshStandardMaterial({ color: spec.color || "#385B75", roughness: 0.32, metalness: 0.28, transparent: true, opacity: 0.78 });
+        const capMat = new THREE.MeshStandardMaterial({ color: spec.accent_color || "#F5B82E", roughness: 0.45, metalness: 0.15 });
+        const pipeMat = new THREE.MeshStandardMaterial({ color: 0x56626E, roughness: 0.38, metalness: 0.55 });
+        const chamber = mkMesh(new THREE.CylinderGeometry(0.32, 0.32, 2.05, 14), bodyMat, 0, 1.25, 0);
+        chamber.renderOrder = 2;
+        const base = mkMesh(new THREE.CylinderGeometry(0.38, 0.42, 0.26, 14), pipeMat, 0, 0.13, 0);
+        const topTee = mkMesh(new THREE.BoxGeometry(0.68, 0.32, 0.46), pipeMat, 0, 2.35, 0);
+        const drainCap = mkMesh(new THREE.CylinderGeometry(0.16, 0.18, 0.22, 10), capMat, 0.32, 0.26, 0);
+        drainCap.rotation.z = Math.PI / 2;
+
+        // Animated dirty water fill & floating shutoff ball inside chamber
+        const dirtMat = new THREE.MeshStandardMaterial({ color: 0x6B4F32, roughness: 0.52, metalness: 0.05 });
+        const dirt = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 1.0, 12), dirtMat);
+        dirt.position.set(0, 0.26, 0);
+        dirt.scale.set(1, 0.01, 1);
+        dynamicHandles.dirtMesh = dirt;
+
+        const ball = mkMesh(new THREE.SphereGeometry(0.16, 12, 10), capMat, 0, 0.48, 0);
+        dynamicHandles.floatBall = ball;
+
+        // Connector pipe leading toward filter_box
+        const link = mkMesh(new THREE.CylinderGeometry(0.11, 0.11, 1.65, 10), pipeMat, 0.62, 2.35, -0.58);
+        link.rotation.x = Math.PI / 2;
+        link.rotation.z = -0.58;
+
+        g.add(base, dirt, ball, chamber, topTee, drainCap, link);
+        return g;
+      },
+
+      filter_box(spec) {
+        const g = new THREE.Group();
+        const shellMat = new THREE.MeshStandardMaterial({ color: spec.color || "#415262", roughness: 0.42, metalness: 0.55 });
+        const meshMat = new THREE.MeshStandardMaterial({ color: 0xDCE3EA, roughness: 0.25, metalness: 0.85 });
+        const okMat = new THREE.MeshStandardMaterial({ color: spec.accent_color || "#2AA876", roughness: 0.42, metalness: 0.12 });
+        const body = mkMesh(new THREE.BoxGeometry(1.15, 0.72, 0.92), shellMat, 0, 0.36, 0);
+        const screen = mkMesh(new THREE.BoxGeometry(0.92, 0.06, 0.72), meshMat, 0, 0.52, 0.02);
+        screen.rotation.z = -0.26;
+        const rim = mkMesh(new THREE.BoxGeometry(1.24, 0.12, 1.02), okMat, 0, 0.76, 0);
+        const outPipe = mkMesh(new THREE.CylinderGeometry(0.11, 0.11, 1.65, 10), shellMat, 0.72, 0.32, -0.78);
+        outPipe.rotation.x = Math.PI / 2;
+        outPipe.rotation.z = -0.68;
+        const leafChute = mkMesh(new THREE.BoxGeometry(0.32, 0.14, 0.58), okMat, 0.18, 0.22, 0.64);
+        leafChute.rotation.x = 0.25;
+        // Support pole down to pad
+        const pole = mkMesh(new THREE.CylinderGeometry(0.08, 0.1, 2.15, 8), shellMat, 0, -1.02, 0);
+        g.add(pole, body, screen, rim, outPipe, leafChute);
+        return g;
+      },
+
+      tank(spec) {
+        const g = new THREE.Group();
+        const shellMat = new THREE.MeshStandardMaterial({ color: spec.color || "#2E7499", roughness: 0.38, metalness: 0.12, transparent: true, opacity: 0.86 });
+        const ringMat = new THREE.MeshStandardMaterial({ color: 0x1E4E68, roughness: 0.48, metalness: 0.2 });
+        const baseMat = new THREE.MeshStandardMaterial({ color: 0x9BA3AB, roughness: 0.9 });
+        const okMat = new THREE.MeshStandardMaterial({ color: spec.accent_color || "#2AA876", roughness: 0.42 });
+
+        // Base slab
+        g.add(mkMesh(new THREE.CylinderGeometry(1.68, 1.76, 0.28, 24), baseMat, 0, 0.14, 0));
+
+        // Internal animated clean water level
+        const wMat = new THREE.MeshStandardMaterial({ color: 0x45B7E8, roughness: 0.12, metalness: 0.15, transparent: true, opacity: 0.88 });
+        const wMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.36, 1.36, 1.0, 20), wMat);
+        wMesh.position.set(0, 0.28, 0);
+        wMesh.scale.set(1, 0.01, 1);
+        dynamicHandles.tankWaterMesh = wMesh;
+        g.add(wMesh);
+
+        // Tank outer shell + reinforcing ribs + domed lid
+        const body = mkMesh(new THREE.CylinderGeometry(1.52, 1.54, 2.75, 24), shellMat, 0, 1.66, 0);
+        body.renderOrder = 2;
+        g.add(body);
+        for (const ry of [0.82, 1.66, 2.48]) {
+          const rib = mkMesh(new THREE.TorusGeometry(1.53, 0.06, 8, 24), ringMat, 0, ry, 0);
+          rib.rotation.x = Math.PI / 2;
+          g.add(rib);
+        }
+        g.add(mkMesh(new THREE.CylinderGeometry(1.22, 1.54, 0.36, 24), ringMat, 0, 3.21, 0));
+        g.add(mkMesh(new THREE.CylinderGeometry(0.45, 0.45, 0.22, 16), okMat, 0, 3.45, 0));
+        // Level gauge window strip
+        g.add(mkMesh(new THREE.BoxGeometry(0.18, 2.15, 0.08), new THREE.MeshStandardMaterial({ color: 0xD9F2FC, roughness: 0.18 }), 0, 1.62, 1.54));
+        return g;
+      },
+
+      overflow_pipe(spec) {
+        const g = new THREE.Group();
+        const mat = new THREE.MeshStandardMaterial({ color: spec.color || "#5C6873", roughness: 0.38, metalness: 0.55 });
+        const stoneMat = new THREE.MeshStandardMaterial({ color: 0xA8B0B8, roughness: 0.92 });
+        g.add(mkMesh(new THREE.CylinderGeometry(0.11, 0.11, 0.65, 10), mat, -0.32, 2.75, 0).rotateZ(Math.PI / 2));
+        g.add(mkMesh(new THREE.CylinderGeometry(0.11, 0.11, 2.55, 10), mat, 0, 1.48, 0));
+        g.add(mkMesh(new THREE.BoxGeometry(0.85, 0.14, 0.85), stoneMat, 0.25, 0.07, 0));
+        return g;
+      },
+
+      pump(spec) {
+        const g = new THREE.Group();
+        const baseMat = new THREE.MeshStandardMaterial({ color: 0x2E353D, roughness: 0.72, metalness: 0.4 });
+        const motorMat = new THREE.MeshStandardMaterial({ color: spec.color || "#394856", roughness: 0.34, metalness: 0.65 });
+        const accentMat = new THREE.MeshStandardMaterial({ color: spec.accent_color || "#E04F3E", roughness: 0.38, metalness: 0.22 });
+        const pipeMat = new THREE.MeshStandardMaterial({ color: 0x62707D, roughness: 0.34, metalness: 0.6 });
+
+        g.add(mkMesh(new THREE.BoxGeometry(1.25, 0.18, 0.88), baseMat, 0, 0.09, 0));
+        g.add(mkMesh(new THREE.CylinderGeometry(0.28, 0.28, 0.68, 12), motorMat, -0.18, 0.48, 0).rotateZ(Math.PI / 2));
+        const volute = mkMesh(new THREE.CylinderGeometry(0.26, 0.26, 0.26, 12), accentMat, 0.28, 0.48, 0);
+        volute.rotation.x = Math.PI / 2;
+        dynamicHandles.pumpRotor = volute;
+        g.add(volute);
+        // Pressure gauge + outlet pipe to drip garden
+        g.add(mkMesh(new THREE.CylinderGeometry(0.12, 0.12, 0.06, 12), new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.2 }), 0.28, 0.92, 0).rotateX(Math.PI / 2));
+        g.add(mkMesh(new THREE.CylinderGeometry(0.08, 0.08, 2.55, 8), pipeMat, -0.85, 0.28, 1.45).rotateX(Math.PI / 2).rotateZ(0.65));
+        g.add(mkMesh(new THREE.CylinderGeometry(0.08, 0.08, 1.8, 8), pipeMat, -0.18, 0.28, -0.85).rotateX(Math.PI / 2));
+        return g;
+      },
+
+      drip_network(spec) {
+        const g = new THREE.Group();
+        const woodMat = new THREE.MeshStandardMaterial({ color: spec.color || "#6E4C32", roughness: 0.88 });
+        const soilMat = new THREE.MeshStandardMaterial({ color: 0x4A3321, roughness: 0.96 });
+        const leafMat = new THREE.MeshStandardMaterial({ color: spec.accent_color || "#2AA876", roughness: 0.72, flatShading: true });
+        const hoseMat = new THREE.MeshStandardMaterial({ color: 0x202730, roughness: 0.55 });
+        const dropMat = new THREE.MeshStandardMaterial({ color: 0x56C2F6, roughness: 0.12, metalness: 0.2 });
+
+        // Raised garden bed
+        g.add(mkMesh(new THREE.BoxGeometry(5.6, 0.46, 2.4), woodMat, 0, 0.23, 0));
+        g.add(mkMesh(new THREE.BoxGeometry(5.2, 0.16, 2.05), soilMat, 0, 0.42, 0));
+        // Manifold + 3 drip lines
+        g.add(mkMesh(new THREE.CylinderGeometry(0.055, 0.055, 2.15, 8), hoseMat, -2.55, 0.56, 0).rotateX(Math.PI / 2));
+        for (const zLine of [-0.62, 0.0, 0.62]) {
+          g.add(mkMesh(new THREE.CylinderGeometry(0.032, 0.032, 4.9, 6), hoseMat, 0, 0.54, zLine).rotateZ(Math.PI / 2));
+          for (let px = -1.8; px <= 1.9; px += 0.9) {
+            const p = mkMesh(new THREE.DodecahedronGeometry(0.24, 0), leafMat, px, 0.72, zLine);
+            p.scale.set(1.0, 1.15, 1.0);
+            g.add(p);
+            const drop = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 6), dropMat);
+            drop.position.set(px + 0.18, 0.56, zLine);
+            g.add(drop);
+            dynamicHandles.dripDrops.push({ mesh: drop, phase: (px + 2) * 0.45 + (zLine + 1) * 0.3 });
+          }
+        }
+        return g;
+      },
+
+      rain_cloud(spec) {
+        const g = new THREE.Group();
+        const cloudMat = new THREE.MeshStandardMaterial({ color: 0xDDE6EE, roughness: 0.9, flatShading: true });
+        const lobes = [
+          [0, 0, 0, 1.65],
+          [-1.35, -0.25, 0.2, 1.15],
+          [1.4, -0.18, -0.15, 1.25],
+          [-0.55, 0.62, -0.25, 1.05],
+          [0.75, 0.55, 0.3, 1.0],
+          [2.3, -0.45, 0.2, 0.85]
+        ];
+        for (const [lx, ly, lz, lr] of lobes) {
+          const m = mkMesh(new THREE.DodecahedronGeometry(lr, 1), cloudMat, lx, ly, lz);
+          m.scale.set(1.2, 0.72, 0.95);
+          m.castShadow = false;
+          g.add(m);
+        }
+
+        // Seeded instanced raindrops beneath cloud
+        const rainCount = 96;
+        const dropGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.72, 4);
+        const dropMat = new THREE.MeshBasicMaterial({ color: 0x72C4F5, transparent: true, opacity: 0.72 });
+        const rain = new THREE.InstancedMesh(dropGeo, dropMat, rainCount);
+        rain.frustumCulled = false;
+        const seeds = [];
+        for (let i = 0; i < rainCount; i++) {
+          seeds.push({
+            x: (baseRng() - 0.5) * 6.8,
+            z: (baseRng() - 0.5) * 4.8,
+            phase: baseRng(),
+            speed: 0.85 + baseRng() * 0.45
+          });
+        }
+        dynamicHandles.rainInstanced = rain;
+        dynamicHandles.rainSeeds = seeds;
+        g.add(rain);
+        return g;
+      },
+
+      debris_leaves(spec) {
+        const g = new THREE.Group();
+        const count = 24;
+        const leafGeo = new THREE.BoxGeometry(0.18, 0.04, 0.11);
+        const leafMat = new THREE.MeshStandardMaterial({ color: 0x9C6B30, roughness: 0.85 });
+        const inst = new THREE.InstancedMesh(leafGeo, leafMat, count);
+        inst.frustumCulled = false;
+        const seeds = [];
+        for (let i = 0; i < count; i++) {
+          seeds.push({ phase: i / count, wobble: (baseRng() - 0.5) * 0.25 });
+        }
+        dynamicHandles.debrisInstanced = inst;
+        dynamicHandles.debrisSeeds = seeds;
+        g.add(inst);
+        return g;
+      },
+
+      // Generic fallback primitives for custom storyboards
+      box(spec) {
+        const g = new THREE.Group();
+        const m = mkMesh(new THREE.BoxGeometry(1.4, 1.4, 1.4), new THREE.MeshStandardMaterial({ color: spec.color || "#5B7C99", roughness: Number(spec.roughness ?? 0.65), metalness: Number(spec.metalness ?? 0.15) }), 0, 0.7, 0);
+        g.add(m);
+        return g;
+      },
+      cylinder(spec) {
+        const g = new THREE.Group();
+        const m = mkMesh(new THREE.CylinderGeometry(0.7, 0.7, 1.8, 16), new THREE.MeshStandardMaterial({ color: spec.color || "#3B82A6", roughness: Number(spec.roughness ?? 0.45), metalness: Number(spec.metalness ?? 0.2) }), 0, 0.9, 0);
+        g.add(m);
+        return g;
+      },
+      pipe(spec) {
+        const g = new THREE.Group();
+        const m = mkMesh(new THREE.CylinderGeometry(0.16, 0.16, 2.8, 12), new THREE.MeshStandardMaterial({ color: spec.color || "#6B7785", roughness: 0.35, metalness: 0.6 }), 0, 1.4, 0);
+        g.add(m);
+        return g;
+      },
+      cone(spec) {
+        const g = new THREE.Group();
+        const m = mkMesh(new THREE.ConeGeometry(0.9, 1.8, 12), new THREE.MeshStandardMaterial({ color: spec.color || "#E07A5F", roughness: 0.6 }), 0, 0.9, 0);
+        g.add(m);
+        return g;
+      },
+      slab(spec) {
+        const g = new THREE.Group();
+        const m = mkMesh(new THREE.BoxGeometry(3.2, 0.3, 3.2), new THREE.MeshStandardMaterial({ color: spec.color || "#9CA3AF", roughness: 0.85 }), 0, 0.15, 0);
+        g.add(m);
+        return g;
+      },
+      arch(spec) {
+        const g = new THREE.Group();
+        const mat = new THREE.MeshStandardMaterial({ color: spec.color || "#6D7984", roughness: 0.5, metalness: 0.3 });
+        g.add(mkMesh(new THREE.BoxGeometry(0.4, 2.2, 0.4), mat, -1.0, 1.1, 0));
+        g.add(mkMesh(new THREE.BoxGeometry(0.4, 2.2, 0.4), mat, 1.0, 1.1, 0));
+        g.add(mkMesh(new THREE.BoxGeometry(2.6, 0.4, 0.5), mat, 0, 2.2, 0));
+        return g;
+      }
+    };
+
+    // Build timeline entries and register all parts upfront for instant, deterministic seeking
+    const beats = Array.isArray(SB.beats) ? SB.beats : [];
+    const timeline = Array.isArray(CFG.timeline) && CFG.timeline.length === beats.length
+      ? CFG.timeline
+      : (() => {
+          let cursor = 0;
+          return beats.map((b) => {
+            const dur = Math.max(0.5, Number(b.duration_sec || 5));
+            const item = { id: b.id, start_sec: cursor, end_sec: cursor + dur, duration_sec: dur, trigger_time_sec: cursor + Math.min(dur * 0.25, 1.2) };
+            cursor += dur;
+            return item;
+          });
+        })();
+
+    const partRegistry = new Map(); // id -> { group, basePos, baseScale, birthSec, anim, animDur, hideAtSec }
+
+    for (let i = 0; i < beats.length; i++) {
+      const b = beats[i];
+      const tl = timeline[i];
+      for (const spec of (b.parts_add || [])) {
+        if (!spec || !spec.id || partRegistry.has(spec.id)) continue;
+        const builder = BUILDERS[spec.type] || BUILDERS.box;
+        const grp = builder(spec);
+        grp.name = spec.id;
+        const pos = spec.pos || [0, 0, 0];
+        const rot = spec.rot || [0, 0, 0];
+        const scl = spec.scale || [1, 1, 1];
+        grp.position.set(pos[0], pos[1], pos[2]);
+        grp.rotation.set(rot[0], rot[1], rot[2]);
+        grp.scale.set(scl[0], scl[1], scl[2]);
+        scene.add(grp);
+        partRegistry.set(spec.id, {
+          group: grp,
+          basePos: [...pos],
+          baseScale: [...scl],
+          birthSec: i === 0 ? -10 : Number(tl.trigger_time_sec ?? tl.start_sec),
+          anim: spec.anim || "none",
+          animDur: Math.max(0.15, Number(spec.anim_duration_sec || 0.55)),
+          hideAtSec: Infinity
+        });
+      }
+      for (const hid of (b.parts_hide || [])) {
+        const rec = partRegistry.get(hid);
+        if (rec) rec.hideAtSec = Math.min(rec.hideAtSec, Number(tl.start_sec));
+      }
+    }
+
+    // Collect effect state tracks per beat
+    function getEffectValue(key, t, fallback = 0) {
+      let prevVal = fallback;
+      for (let i = 0; i < beats.length; i++) {
+        const b = beats[i];
+        const tl = timeline[i];
+        const eff = b.effects || {};
+        if (eff[key] === undefined) continue;
+        const target = Number(eff[key]);
+        if (t < tl.start_sec) return prevVal;
+        if (t >= tl.start_sec && t <= tl.end_sec) {
+          const p = clamp((t - tl.start_sec) / Math.min(1.4, Math.max(0.3, tl.duration_sec * 0.45)), 0, 1);
+          return lerp(prevVal, target, easeInOutCubic(p));
+        }
+        prevVal = target;
+      }
+      return prevVal;
+    }
+
+    function findActiveBeatIndex(t) {
+      for (let i = 0; i < timeline.length; i++) {
+        if (t >= timeline[i].start_sec && t < timeline[i].end_sec) return i;
+      }
+      return Math.max(0, timeline.length - 1);
+    }
+
+    const hookCardEl = document.getElementById("hook-card");
+    const hookTopEl = hookCardEl.querySelector(".top");
+    const hookAccentEl = hookCardEl.querySelector(".accent");
+    const dangerEl = document.getElementById("danger-wash");
+    const labelEl = document.getElementById("part-label");
+    const labelTitleEl = labelEl.querySelector(".title");
+    const labelMetricEl = labelEl.querySelector(".metric");
+    const connLineEl = document.getElementById("connector-line");
+    const connDotEl = document.getElementById("connector-dot");
+
+    if (SB.hook_card) {
+      hookTopEl.textContent = SB.hook_card.line_top || "";
+      hookAccentEl.textContent = SB.hook_card.line_accent || "";
+    }
+
+    const TONE_COLORS = {
+      neutral: PAL.accent_hex || "#F5B82E",
+      accent: PAL.accent_hex || "#F5B82E",
+      problem: PAL.danger_hex || "#E04F3E",
+      solution: PAL.ok_hex || "#2AA876"
+    };
+
+    const _dummy = new THREE.Object3D();
+
+    function updateCamera(beatIdx, t) {
+      if (!beats.length) return;
+      const cur = beats[beatIdx].camera;
+      const curTl = timeline[beatIdx];
+      const prev = beatIdx > 0 ? beats[beatIdx - 1].camera : cur;
+      const transDur = Math.min(1.15, Math.max(0.35, curTl.duration_sec * 0.35));
+      const rawP = clamp((t - curTl.start_sec) / transDur, 0, 1);
+      const easeType = cur.ease || "smooth";
+      const k = easeType === "snap" ? 1 : (easeType === "linear" ? rawP : easeInOutCubic(rawP));
+
+      _vA.set(lerp(prev.pos[0], cur.pos[0], k), lerp(prev.pos[1], cur.pos[1], k), lerp(prev.pos[2], cur.pos[2], k));
+      _vB.set(lerp(prev.look_at[0], cur.look_at[0], k), lerp(prev.look_at[1], cur.look_at[1], k), lerp(prev.look_at[2], cur.look_at[2], k));
+      // Gentle living push-in drift (deterministic sin wave)
+      const drift = Math.sin(t * 0.45) * 0.25;
+      camera.position.set(_vA.x + drift, _vA.y, _vA.z - drift * 0.6);
+      camera.lookAt(_vB);
+      const nextFov = lerp(Number(prev.fov || 42), Number(cur.fov || 42), k);
+      if (Math.abs(camera.fov - nextFov) > 0.01) {
+        camera.fov = nextFov;
+        camera.updateProjectionMatrix();
+      }
+    }
+
+    function updateParts(t) {
+      for (const rec of partRegistry.values()) {
+        if (t >= rec.hideAtSec || t < rec.birthSec) {
+          rec.group.visible = false;
+          continue;
+        }
+        rec.group.visible = true;
+        const [bx, by, bz] = rec.basePos;
+        const [sx, sy, sz] = rec.baseScale;
+        if (rec.birthSec < 0 || rec.anim === "none") {
+          rec.group.position.set(bx, by, bz);
+          rec.group.scale.set(sx, sy, sz);
+          continue;
+        }
+        const p = clamp((t - rec.birthSec) / rec.animDur, 0, 1);
+        const e = easeOutBack(p);
+        const ec = easeInOutCubic(p);
+        if (rec.anim === "drop") {
+          rec.group.position.set(bx, by + (1 - ec) * 5.2, bz);
+          rec.group.scale.set(sx, sy, sz);
+        } else if (rec.anim === "slide_up") {
+          rec.group.position.set(bx, by - (1 - ec) * 2.2, bz);
+          rec.group.scale.set(sx, sy * clamp(ec, 0.05, 1), sz);
+        } else if (rec.anim === "grow_y") {
+          rec.group.position.set(bx, by, bz);
+          rec.group.scale.set(sx, sy * clamp(e, 0.02, 1.15), sz);
+        } else if (rec.anim === "scale_pop") {
+          const k = clamp(e, 0.02, 1.18);
+          rec.group.position.set(bx, by, bz);
+          rec.group.scale.set(sx * k, sy * k, sz * k);
+        } else {
+          rec.group.position.set(bx, by, bz);
+          rec.group.scale.set(sx, sy, sz);
+        }
+      }
+    }
+
+    function updateDynamics(t) {
+      const rainInt = getEffectValue("rain_intensity", t, SCENE_CFG.rain ? 0.6 : 0.0);
+      if (dynamicHandles.rainInstanced) {
+        dynamicHandles.rainInstanced.visible = rainInt > 0.03;
+        const seeds = dynamicHandles.rainSeeds;
+        for (let i = 0; i < seeds.length; i++) {
+          const s = seeds[i];
+          const fall = ((t * s.speed * 1.45 + s.phase) % 1.0);
+          _dummy.position.set(s.x, -0.5 - fall * 9.5, s.z);
+          _dummy.rotation.set(0, 0, 0.06);
+          const activeScale = i < Math.ceil(seeds.length * rainInt) ? 1 : 0;
+          _dummy.scale.set(activeScale, activeScale * (0.7 + rainInt * 0.6), activeScale);
+          _dummy.updateMatrix();
+          dynamicHandles.rainInstanced.setMatrixAt(i, _dummy.matrix);
+        }
+        dynamicHandles.rainInstanced.instanceMatrix.needsUpdate = true;
+      }
+
+      const waterLvl = clamp(getEffectValue("water_level", t, 0.0), 0.0, 1.0);
+      if (dynamicHandles.tankWaterMesh) {
+        const h = Math.max(0.02, waterLvl * dynamicHandles.tankWaterMaxH);
+        dynamicHandles.tankWaterMesh.visible = waterLvl > 0.02;
+        dynamicHandles.tankWaterMesh.scale.set(1, h, 1);
+        dynamicHandles.tankWaterMesh.position.y = 0.28 + h * 0.5;
+      }
+
+      const dirtLvl = clamp(getEffectValue("dirt_level", t, 0.0), 0.0, 1.0);
+      if (dynamicHandles.dirtMesh) {
+        const h = Math.max(0.02, dirtLvl * dynamicHandles.dirtMaxH);
+        dynamicHandles.dirtMesh.visible = dirtLvl > 0.02;
+        dynamicHandles.dirtMesh.scale.set(1, h, 1);
+        dynamicHandles.dirtMesh.position.y = 0.26 + h * 0.5;
+      }
+      if (dynamicHandles.floatBall) {
+        dynamicHandles.floatBall.position.y = 0.42 + dirtLvl * dynamicHandles.dirtMaxH;
+      }
+
+      const debrisFlow = clamp(getEffectValue("debris_flow", t, 0.0), 0.0, 1.0);
+      if (dynamicHandles.debrisInstanced) {
+        dynamicHandles.debrisInstanced.visible = debrisFlow > 0.05;
+        const seeds = dynamicHandles.debrisSeeds;
+        for (let i = 0; i < seeds.length; i++) {
+          const s = seeds[i];
+          const prog = (t * 0.45 + s.phase) % 1.0;
+          // Slide down gutter (-Z -> +Z) then drop into downspout
+          if (prog < 0.6) {
+            const k = prog / 0.6;
+            _dummy.position.set(s.wobble * 0.4, 0.28 - k * 0.15, -2.5 + k * 3.6);
+          } else {
+            const k = (prog - 0.6) / 0.4;
+            _dummy.position.set(0.25 + s.wobble * 0.3, 0.1 - k * 2.4, 1.25);
+          }
+          _dummy.rotation.set(t * 2 + i, t * 1.4, 0);
+          const sc = i < Math.ceil(seeds.length * debrisFlow) ? 1.0 : 0.0;
+          _dummy.scale.set(sc, sc, sc);
+          _dummy.updateMatrix();
+          dynamicHandles.debrisInstanced.setMatrixAt(i, _dummy.matrix);
+        }
+        dynamicHandles.debrisInstanced.instanceMatrix.needsUpdate = true;
+      }
+
+      if (dynamicHandles.pumpRotor) {
+        dynamicHandles.pumpRotor.rotation.y = t * 6.0;
+      }
+      for (const dd of dynamicHandles.dripDrops) {
+        const cyc = (t * 1.4 + dd.phase) % 1.0;
+        dd.mesh.position.y = 0.56 - cyc * 0.12;
+        const s = Math.sin(cyc * Math.PI);
+        dd.mesh.scale.setScalar(0.45 + s * 0.75);
+      }
+    }
+
+    function updateOverlays(beatIdx, t) {
+      const b = beats[beatIdx] || {};
+      const tl = timeline[beatIdx] || { start_sec: 0, end_sec: 1, trigger_time_sec: 0 };
+
+      // Opening hook card (pure opacity fade-out, never full-screen white/black flash)
+      if (SB.hook_card && (SB.hook_card.line_top || SB.hook_card.line_accent)) {
+        const exitSec = Number(SB.hook_card.exit_sec || 2.4);
+        if (t <= exitSec) {
+          const fadeIn = clamp(t / 0.25, 0.45, 1.0);
+          const fadeOut = t > exitSec - 0.4 ? clamp((exitSec - t) / 0.4, 0, 1) : 1;
+          hookCardEl.style.opacity = String(fadeIn * fadeOut);
+        } else {
+          hookCardEl.style.opacity = "0";
+        }
+      } else {
+        hookCardEl.style.opacity = "0";
+      }
+
+      // Danger tint pulse during problem beats (subtle border + edge wash)
+      const isDanger = Boolean(b.effects && b.effects.danger_tint);
+      if (isDanger) {
+        const bp = clamp((t - tl.start_sec) / 0.35, 0, 1);
+        dangerEl.style.opacity = String(bp * (0.55 + 0.15 * Math.sin(t * 5.0)));
+      } else {
+        dangerEl.style.opacity = "0";
+      }
+
+      // Active part label with strict vertical clamping above the kinetic caption zone
+      const lbl = b.label;
+      if (!lbl || !lbl.text) {
+        labelEl.style.opacity = "0";
+        connLineEl.setAttribute("opacity", "0");
+        connDotEl.setAttribute("opacity", "0");
+        return;
+      }
+
+      const toneHex = TONE_COLORS[lbl.tone || "accent"] || (PAL.accent_hex || "#F5B82E");
+      labelEl.style.borderColor = toneHex;
+      labelTitleEl.textContent = String(lbl.text).toUpperCase();
+      if (lbl.metric) {
+        labelMetricEl.textContent = String(lbl.metric).toUpperCase();
+        labelMetricEl.style.background = toneHex;
+        labelMetricEl.style.display = "inline-block";
+      } else {
+        labelMetricEl.style.display = "none";
+      }
+
+      const enterT = beatIdx === 0 ? 0.0 : Number(tl.start_sec) + 0.15;
+      const alpha = beatIdx === 0 ? 1.0 : clamp((t - enterT) / 0.25, 0, 1);
+      labelEl.style.opacity = String(alpha);
+
+      // Desired vertical center Y clamped safely above CAPTION_TOP_Y
+      const desiredY = HEIGHT * Number(lbl.y_ratio || 0.25);
+      const labelH = Math.max(110, labelEl.offsetHeight || 135);
+      const minCenterY = 120 + labelH * 0.5;
+      const maxCenterY = CAPTION_TOP_Y - 24 - labelH * 0.5;
+      const clampedY = clamp(desiredY, minCenterY, Math.max(minCenterY, maxCenterY));
+      labelEl.style.left = "50%";
+      labelEl.style.top = `${Math.round(clampedY)}px`;
+
+      // Project anchor part in screen space for clean dashed connector line
+      let anchorValid = false;
+      if (lbl.anchor_world && lbl.anchor_world.length === 3) {
+        _proj.set(lbl.anchor_world[0], lbl.anchor_world[1], lbl.anchor_world[2]);
+        anchorValid = true;
+      } else if (lbl.anchor_part && partRegistry.has(lbl.anchor_part)) {
+        const grp = partRegistry.get(lbl.anchor_part).group;
+        if (grp.visible) {
+          _box.setFromObject(grp);
+          _box.getCenter(_center);
+          _proj.copy(_center);
+          anchorValid = true;
+        }
+      }
+
+      if (anchorValid) {
+        _proj.project(camera);
+        const ax = clamp((_proj.x * 0.5 + 0.5) * WIDTH, 60, WIDTH - 60);
+        const ay = clamp((-_proj.y * 0.5 + 0.5) * HEIGHT, 80, CAPTION_TOP_Y - 12);
+        const ly = Math.round(clampedY + labelH * 0.5);
+        connLineEl.setAttribute("x1", String(Math.round(WIDTH * 0.5)));
+        connLineEl.setAttribute("y1", String(ly));
+        connLineEl.setAttribute("x2", String(Math.round(ax)));
+        connLineEl.setAttribute("y2", String(Math.round(ay)));
+        connLineEl.setAttribute("stroke", toneHex);
+        connLineEl.setAttribute("opacity", String(alpha * 0.92));
+        connDotEl.setAttribute("cx", String(Math.round(ax)));
+        connDotEl.setAttribute("cy", String(Math.round(ay)));
+        connDotEl.setAttribute("fill", toneHex);
+        connDotEl.setAttribute("opacity", String(alpha));
+      } else {
+        connLineEl.setAttribute("opacity", "0");
+        connDotEl.setAttribute("opacity", "0");
+      }
+    }
+
+    function renderAt(tSec) {
+      const t = Math.max(0, Number(tSec || 0));
+      const beatIdx = findActiveBeatIndex(t);
+      updateParts(t);
+      updateCamera(beatIdx, t);
+      updateDynamics(t);
+      renderer.render(scene, camera);
+      updateOverlays(beatIdx, t);
+      return true;
+    }
+
+    async function prewarm() {
+      if (document.fonts && document.fonts.ready) {
+        await document.fonts.ready;
+      }
+      if (!isSoftwareGl && renderer.compile) {
+        renderer.compile(scene, camera);
+      }
+      renderAt(0);
+      return true;
+    }
+
+    function getLabelBounds() {
+      const rect = labelEl.getBoundingClientRect();
+      return {
+        labelTop: Math.round(rect.top),
+        labelBottom: Math.round(rect.bottom),
+        captionTopY: CAPTION_TOP_Y,
+        marginPx: Math.round(CAPTION_TOP_Y - rect.bottom),
+        overlapsCaption: rect.bottom > CAPTION_TOP_Y && Number(labelEl.style.opacity || 0) > 0.05
+      };
+    }
+
+    window.prewarm = prewarm;
+    window.renderAt = renderAt;
+    window.getLabelBounds = getLabelBounds;
+    // Render frame 0 immediately so manual browser inspection also shows the scene
+    renderAt(0);
+  </script>
+</body>
+</html>

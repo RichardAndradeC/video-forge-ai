@@ -1,0 +1,77 @@
+---
+name: construtor-3d
+description: Produz vídeos verticais 9:16 no formato "Construção 3D acumulativa" (cenário único low-poly crescendo peça por peça na espinha problema→solução, rótulo gigante com número concreto, narração sem música e legenda cinética) usando apenas Three.js vendorizado offline, Playwright local e FFmpeg.
+---
+
+# Skill: `construtor-3d`
+
+## Objetivo
+Criar vídeos explicativos verticais (`9:16`, 60–150 s) de alta retenção onde **um único sistema 3D cresce peça por peça** seguindo a cadeia **problema → solução** (*"só que… então você…"*), com números concretos, rótulo grande por etapa e **zero CDN ou API paga em tempo de execução**.
+
+## Quando Acionar
+Acione esta skill quando o pedido envolver:
+- Explicar como construir ou como funciona um sistema físico em etapas (captação de chuva, fossa, energia solar, ponte, drenagem, motor, etc.);
+- Visual low-poly limpo em cenário único acumulativo com câmera orbitando entre peças;
+- Formato com números objetivos, cortes rápidos de problema/solução e narração sem cama musical.
+
+## Fluxo Obrigatório (Zero Edição no Restante do Repo)
+1. **Storyboard (`schemas/build3d_storyboard.schema.json`):**
+   - Parta de `templates/build3d_exemplo.json` (100% original — nunca copie tema, personagem ou roteiro de terceiros).
+   - Todo beat exige `kind` explícito (`"hook" | "problem" | "solution" | "payoff"`) para validação determinística da cadeia.
+   - Use `trigger_word` para cravar a entrada da peça e do SFX exatamente na palavra falada.
+   - Em `sfx_cue`, use **apenas** tipos reais de `scripts/build_audio.py`: `none`, `click`, `paper_land`, `whoosh`, `whoosh_long`, `sub_hit`, `marker`, `chalk`, `horn_distant` (não existe `"pop"`).
+2. **Portão Pré-Render (`scripts/build3d_guard.py`):**
+   ```bash
+   python3 video-forge-ai/scripts/build3d_guard.py work/build3d_sb.json \
+     --template video-forge-ai/templates/scene_build3d_base.html
+   ```
+   Para testes curtos ou spike Fase 0 (< 60 s), passe `--allow-short`.
+3. **Narração em PT-BR (usar `--flow narration`, NÃO `--flow build3d`):**
+   - As CLIs `generate_voice.py` e `audio_rhythm.py` têm `choices` fechados que aceitam `narration`.
+   ```bash
+   python3 video-forge-ai/scripts/generate_voice.py roteiro.txt \
+     --out work/audio --flow narration --viral-preset ritmo_narracao
+   ```
+4. **Exportar `project.json` alinhado ao `trigger_time_sec` e mixar sem música:**
+   ```bash
+   python3 video-forge-ai/scripts/render_build3d.py \
+     --storyboard work/build3d_sb.json \
+     --words work/audio/palavras.json \
+     --out work/build3d.mp4 \
+     --dry-run \
+     --emit-project work/audio/project.json
+
+   python3 video-forge-ai/scripts/build_audio.py \
+     --voice work/audio/voz.wav \
+     --words work/audio/palavras.json \
+     --project work/audio/project.json \
+     --no-bed \
+     --viral-preset retencao_dinamica \
+     --out work/audio
+   ```
+   Com `--no-bed` e preset viral ativo, o `build_audio.py` aplica room tone rosa a `-50 dBFS` e normaliza em `-14 LUFS`.
+5. **Preview de quadros-chave (checagem de rótulos vs. legenda):**
+   ```bash
+   python3 video-forge-ai/scripts/render_build3d.py \
+     --storyboard work/build3d_sb.json \
+     --words work/audio/palavras.json \
+     --out work/preview \
+     --preview
+   ```
+   O preview grava `beat_XX_<id>.png` e `label_bounds.json` confirmando `overlapsCaption: false`.
+6. **Render final BT.709 + legenda cinética + manifesto `.render.json` + QA:**
+   ```bash
+   python3 video-forge-ai/scripts/render_build3d.py \
+     --storyboard work/build3d_sb.json \
+     --words work/audio/palavras.json \
+     --audio work/audio/mix_final.wav \
+     --out work/build3d.mp4 \
+     --viral-preset retencao_dinamica \
+     --strict
+   ```
+   - O render já queima a legenda ASS cinética na mesma passada e grava `<out>.render.json` com `captions_burned: true`. **Nunca** rode `ass_captions.py` por cima de um vídeo já marcado com `captions_burned: true`.
+   - O `qa_check.py` roda automaticamente gerando `<out>.qa.json` e `<out>.folha.png`.
+
+## Pré-Requisito Local de WebGL
+- Requer `playwright` + Chromium (`pip install playwright && python -m playwright install chromium`) apenas para `--preview` e render real.
+- O Three.js (`assets/vendor/three/`) e as fontes (`assets/fonts/`) já estão vendorizados localmente — zero dependência de internet em tempo de render.

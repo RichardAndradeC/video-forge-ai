@@ -1,0 +1,29 @@
+# Módulo `build3d` — Construção 3D Acumulativa
+
+Adição **estritamente aditiva** ao `video-forge-ai`: nenhum script, schema, skill ou preset existente foi alterado.
+
+## Arquivos Adicionados
+- `assets/vendor/three/` — `three@0.188.0` (`three.module.js`, `three.core.js`, `LICENSE` MIT, `README.md`), 100% offline/zero-CDN.
+- `schemas/build3d_storyboard.schema.json` — contrato Draft 2020-12 para storyboards 3D acumulativos.
+- `templates/build3d_exemplo.json` — episódio original completo (~90 s, 10 beats, captação de água da chuva).
+- `templates/scene_build3d_base.html` — template Three.js determinístico (`window.prewarm`, `window.renderAt(t)`, `window.getLabelBounds`), PRNG com semente (`Mulberry32`), fontes locais `@font-face` (`Oswald`, `Anton`, `Inter`), construtores compostos (`THREE.Group`, 3–12 partes) e clamp vertical de rótulos acima da legenda cinética.
+- `scripts/build3d_guard.py` — portão pré-render em Python stdlib (custo zero).
+- `scripts/render_build3d.py` — renderizador Three.js → FFmpeg BT.709 (`yuv420p`, `tv`), com `--dry-run`, `--emit-project`, `--preview`, `--allow-short`, manifesto `.render.json` e QA visual automático.
+- `skills/construtor-3d/SKILL.md` — guia de operação passo a passo.
+- `tests/test_build3d.py` — suíte stdlib sem dependência de Playwright/Pillow/NumPy.
+
+## Contratos & Travas de Consistência
+1. **SFX reais apenas:** `build3d_guard.py` e o schema aceitam apenas os tipos existentes em `scripts/build_audio.py::synthesize_sfx()` (`click`, `paper_land`, `whoosh`, `whoosh_long`, `sub_hit`, `marker`, `chalk`, `horn_distant`) ou `none`. Para narração sem música, use `--no-bed` (ativa room tone rosa `-50 dBFS` com preset viral).
+2. **`--flow` nas CLIs existentes:** `generate_voice.py`, `audio_rhythm.py` e `ass_captions.py` têm listas fechadas; use `--flow narration` nessas ferramentas. Internamente, `render_build3d.py` chama `resolve_viral_preset(..., flow="build3d")` normalmente.
+3. **`trigger_word` por beat:** `resolve_beat_timeline()` normaliza acentos/caixa/pontuação e busca `beats[].trigger_word` dentro da janela do beat em `palavras.json`, sincronizando entrada da peça 3D e evento SFX no mesmo `trigger_time_sec`.
+4. **Cadeia determinística + clamp de rótulo:** `beats[].kind` (`hook | problem | solution | payoff`) alimenta `beat_chain_alternates` sem heurística textual; os rótulos DOM são pré-validados pelo guard e **limitados verticalmente em tempo de render** acima de `height - margin_v - band_height_px`.
+5. **MIME explícito para ES Modules (Windows-safe):** o servidor HTTP local de `render_build3d.py` força `application/javascript` para `.js`/`.mjs` e `font/ttf` para `.ttf`.
+6. **Determinismo e Loudness:** `scene_build3d_base.html` não usa `Math.random()`, `Date.now()` nem `performance.now()`. Para áudio ainda não normalizado, `render_build3d.py --apply-loudnorm` reutiliza `common.build_two_pass_loudnorm_filter(..., target_lufs=-14.0)`.
+7. **Fontes offline & `--allow-short`:** `stage_build3d_bundle()` copia `assets/vendor/three/` e `assets/fonts/` para `.render_stage/`. Use `--allow-short` no guard/render para spikes da Fase 0 e testes < 60 s.
+
+## Instalação do Playwright (para `--preview` e render WebGL)
+```bash
+pip install playwright
+python -m playwright install chromium
+```
+Enquanto o Playwright não estiver instalado, o fluxo de validação (`build3d_guard.py`), exportação de `project.json` (`--emit-project`), planejamento (`--dry-run`) e toda a suíte `tests/test_build3d.py` funcionam normalmente.

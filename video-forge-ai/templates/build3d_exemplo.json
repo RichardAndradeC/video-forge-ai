@@ -1,0 +1,440 @@
+{
+  "schema_version": "1.0.0",
+  "project_id": "agua_chuva_3d_01",
+  "title": "Como captar 5.000 L de água da chuva sem contaminar o reservatório",
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "palette": {
+    "sky_hex": "#A9CBE8",
+    "horizon_hex": "#DCE8F2",
+    "ground_hex": "#7E9A62",
+    "accent_hex": "#F5B82E",
+    "danger_hex": "#E04F3E",
+    "ok_hex": "#2AA876",
+    "label_bg_hex": "#121820",
+    "label_text_hex": "#F8FAFC"
+  },
+  "caption_zone": {
+    "margin_v": 380,
+    "band_height_px": 220,
+    "font_size": 58
+  },
+  "hook_card": {
+    "line_top": "5.000 LITROS",
+    "line_accent": "DIRETO DO TELHADO",
+    "exit_sec": 2.4
+  },
+  "audio": {
+    "use_bed": false,
+    "target_lufs": -14.0,
+    "voice_flow": "narration",
+    "note": "Gerar voz com --flow narration e mixar com build_audio.py --no-bed."
+  },
+  "scene": {
+    "seed": 20261231,
+    "environment": "outdoor_yard",
+    "ground_size": 90,
+    "exposure": 1.08,
+    "fog_near": 28,
+    "fog_far": 78,
+    "rain": true
+  },
+  "beats": [
+    {
+      "id": "b01_hook",
+      "kind": "hook",
+      "narration": "Num telhado de 100 metros quadrados, apenas 20 milímetros de chuva despejam 2.000 litros de água de graça no quintal.",
+      "duration_sec": 8.0,
+      "trigger_word": "2.000",
+      "camera": {
+        "pos": [14.5, 9.5, 16.5],
+        "look_at": [0.0, 2.2, 0.0],
+        "fov": 42,
+        "ease": "smooth"
+      },
+      "parts_add": [
+        {
+          "id": "pad",
+          "type": "ground_pad",
+          "pos": [0.0, 0.0, 0.0],
+          "scale": [1.0, 1.0, 1.0],
+          "anim": "none"
+        },
+        {
+          "id": "house",
+          "type": "house",
+          "pos": [-2.2, 0.0, -0.5],
+          "color": "#EAE2D3",
+          "accent_color": "#B85C3A",
+          "anim": "none"
+        },
+        {
+          "id": "cloud",
+          "type": "rain_cloud",
+          "pos": [-1.2, 9.8, -0.6],
+          "anim": "none"
+        }
+      ],
+      "effects": {
+        "rain_intensity": 0.9,
+        "water_level": 0.0,
+        "dirt_level": 0.0,
+        "debris_flow": 0.0
+      },
+      "label": {
+        "text": "ÁGUA DO TELHADO",
+        "metric": "2.000 L / CHUVA",
+        "anchor_part": "house",
+        "y_ratio": 0.24,
+        "tone": "accent"
+      },
+      "sfx_cue": "sub_hit",
+      "sfx_gain_db": -16.0
+    },
+    {
+      "id": "b02_prob_espalha",
+      "kind": "problem",
+      "narration": "Só que sem captação, essa água escorre pela beirada, abre valeta na terra e vai toda embora pro bueiro.",
+      "duration_sec": 7.5,
+      "trigger_word": "valeta",
+      "camera": {
+        "pos": [10.0, 4.8, 12.2],
+        "look_at": [-0.5, 1.6, 0.2],
+        "fov": 40,
+        "ease": "smooth"
+      },
+      "effects": {
+        "rain_intensity": 1.0,
+        "water_level": 0.0,
+        "dirt_level": 0.0,
+        "debris_flow": 0.25,
+        "highlight_part": "house",
+        "danger_tint": true
+      },
+      "label": {
+        "text": "SEM CAPTAÇÃO",
+        "metric": "100% DESPERDIÇADO",
+        "anchor_part": "house",
+        "y_ratio": 0.26,
+        "tone": "problem"
+      },
+      "sfx_cue": "whoosh",
+      "sfx_gain_db": -22.0
+    },
+    {
+      "id": "b03_sol_calha",
+      "kind": "solution",
+      "narration": "Então você prende uma calha inclinada em 1 por cento no beiral e leva tudo para um único tubo de descida.",
+      "duration_sec": 8.5,
+      "trigger_word": "calha",
+      "camera": {
+        "pos": [9.2, 6.2, 10.6],
+        "look_at": [0.8, 2.7, 0.0],
+        "fov": 38,
+        "ease": "smooth"
+      },
+      "parts_add": [
+        {
+          "id": "gutter",
+          "type": "gutter",
+          "pos": [1.35, 3.05, -0.5],
+          "color": "#5C6873",
+          "metalness": 0.65,
+          "roughness": 0.32,
+          "anim": "slide_up",
+          "anim_duration_sec": 0.55
+        },
+        {
+          "id": "downspout",
+          "type": "downspout",
+          "pos": [1.45, 0.0, 2.45],
+          "color": "#6D7984",
+          "metalness": 0.55,
+          "roughness": 0.38,
+          "anim": "grow_y",
+          "anim_duration_sec": 0.55
+        }
+      ],
+      "effects": {
+        "rain_intensity": 0.85,
+        "debris_flow": 0.4,
+        "highlight_part": "gutter"
+      },
+      "label": {
+        "text": "CALHA + DESCIDA",
+        "metric": "INCLINAÇÃO 1%",
+        "anchor_part": "gutter",
+        "y_ratio": 0.24,
+        "tone": "solution"
+      },
+      "sfx_cue": "paper_land",
+      "sfx_gain_db": -17.0
+    },
+    {
+      "id": "b04_prob_sujeira",
+      "kind": "problem",
+      "narration": "Só que os primeiros 100 litros lavam poeira, folha seca e fezes de pássaro acumuladas no telhado.",
+      "duration_sec": 8.0,
+      "trigger_word": "poeira",
+      "camera": {
+        "pos": [7.5, 4.1, 8.8],
+        "look_at": [1.8, 1.9, 2.4],
+        "fov": 36,
+        "ease": "smooth"
+      },
+      "effects": {
+        "rain_intensity": 0.9,
+        "debris_flow": 1.0,
+        "highlight_part": "downspout",
+        "danger_tint": true
+      },
+      "label": {
+        "text": "ÁGUA SUJA INICIAL",
+        "metric": "PRIMEIROS 100 L",
+        "anchor_part": "downspout",
+        "y_ratio": 0.26,
+        "tone": "problem"
+      },
+      "sfx_cue": "click",
+      "sfx_gain_db": -19.0
+    },
+    {
+      "id": "b05_sol_descarte",
+      "kind": "solution",
+      "narration": "Então entra o desviador de primeira água: a sujeira cai no tubo vertical, uma boia sobe e fecha o fundo.",
+      "duration_sec": 9.5,
+      "trigger_word": "desviador",
+      "camera": {
+        "pos": [7.2, 3.8, 8.2],
+        "look_at": [2.2, 1.65, 2.1],
+        "fov": 36,
+        "ease": "smooth"
+      },
+      "parts_add": [
+        {
+          "id": "debris",
+          "type": "debris_leaves",
+          "pos": [1.7, 3.0, 1.2],
+          "anim": "none"
+        },
+        {
+          "id": "first_flush",
+          "type": "first_flush",
+          "pos": [2.25, 0.0, 2.45],
+          "color": "#385B75",
+          "accent_color": "#F5B82E",
+          "anim": "scale_pop",
+          "anim_duration_sec": 0.5
+        }
+      ],
+      "effects": {
+        "rain_intensity": 0.8,
+        "dirt_level": 0.85,
+        "debris_flow": 0.75,
+        "highlight_part": "first_flush"
+      },
+      "label": {
+        "text": "DESVIADOR",
+        "metric": "BLOQUEIA 100 L",
+        "anchor_part": "first_flush",
+        "y_ratio": 0.25,
+        "tone": "solution"
+      },
+      "sfx_cue": "paper_land",
+      "sfx_gain_db": -16.0
+    },
+    {
+      "id": "b06_prob_particulas",
+      "kind": "problem",
+      "narration": "Só que pedacinhos finos e larvas de mosquito ainda podem passar direto se o caminho ficar aberto.",
+      "duration_sec": 7.5,
+      "trigger_word": "larvas",
+      "camera": {
+        "pos": [8.4, 4.4, 7.6],
+        "look_at": [3.0, 2.1, 1.3],
+        "fov": 36,
+        "ease": "smooth"
+      },
+      "effects": {
+        "rain_intensity": 0.65,
+        "dirt_level": 0.9,
+        "debris_flow": 0.35,
+        "danger_tint": true
+      },
+      "label": {
+        "text": "RISCO DE MOSQUITO",
+        "metric": "TELA NECESSÁRIA",
+        "anchor_part": "first_flush",
+        "y_ratio": 0.24,
+        "tone": "problem"
+      },
+      "sfx_cue": "marker",
+      "sfx_gain_db": -20.0
+    },
+    {
+      "id": "b07_sol_filtro",
+      "kind": "solution",
+      "narration": "Então você instala um filtro com tela de aço de 1 milímetro, que joga a folha pra fora e só deixa água limpa entrar.",
+      "duration_sec": 9.0,
+      "trigger_word": "filtro",
+      "camera": {
+        "pos": [9.0, 5.1, 8.1],
+        "look_at": [3.5, 2.4, 0.9],
+        "fov": 37,
+        "ease": "smooth"
+      },
+      "parts_add": [
+        {
+          "id": "filter_box",
+          "type": "filter_box",
+          "pos": [3.35, 2.05, 1.25],
+          "color": "#415262",
+          "accent_color": "#2AA876",
+          "anim": "drop",
+          "anim_duration_sec": 0.5
+        }
+      ],
+      "effects": {
+        "rain_intensity": 0.7,
+        "dirt_level": 0.95,
+        "debris_flow": 0.2,
+        "highlight_part": "filter_box"
+      },
+      "label": {
+        "text": "FILTRO DE TELA",
+        "metric": "MALHA 1 mm",
+        "anchor_part": "filter_box",
+        "y_ratio": 0.23,
+        "tone": "solution"
+      },
+      "sfx_cue": "paper_land",
+      "sfx_gain_db": -16.0
+    },
+    {
+      "id": "b08_sol_cisterna",
+      "kind": "solution",
+      "narration": "Agora essa água cai numa cisterna fechada de 5.000 litros, longe do sol para impedir algas e com extravasor na parte de cima.",
+      "duration_sec": 10.0,
+      "trigger_word": "cisterna",
+      "camera": {
+        "pos": [12.5, 6.2, 11.2],
+        "look_at": [4.2, 1.9, -0.4],
+        "fov": 40,
+        "ease": "smooth"
+      },
+      "parts_add": [
+        {
+          "id": "tank",
+          "type": "tank",
+          "pos": [4.65, 0.0, -0.35],
+          "color": "#2E7499",
+          "accent_color": "#2AA876",
+          "anim": "grow_y",
+          "anim_duration_sec": 0.65
+        },
+        {
+          "id": "overflow",
+          "type": "overflow_pipe",
+          "pos": [6.35, 0.0, -0.35],
+          "color": "#5C6873",
+          "anim": "slide_up",
+          "anim_duration_sec": 0.5
+        }
+      ],
+      "effects": {
+        "rain_intensity": 0.75,
+        "water_level": 0.78,
+        "dirt_level": 0.95,
+        "debris_flow": 0.1,
+        "highlight_part": "tank"
+      },
+      "label": {
+        "text": "CISTERNA FECHADA",
+        "metric": "5.000 LITROS",
+        "anchor_part": "tank",
+        "y_ratio": 0.24,
+        "tone": "accent"
+      },
+      "sfx_cue": "sub_hit",
+      "sfx_gain_db": -16.0
+    },
+    {
+      "id": "b09_prob_pressao",
+      "kind": "problem",
+      "narration": "Só que sem pressão, a mangueira mal sai da torneira e não alcança o fundo da horta.",
+      "duration_sec": 7.5,
+      "trigger_word": "pressão",
+      "camera": {
+        "pos": [12.8, 4.3, 9.8],
+        "look_at": [5.4, 1.1, 2.5],
+        "fov": 38,
+        "ease": "smooth"
+      },
+      "effects": {
+        "rain_intensity": 0.25,
+        "water_level": 0.85,
+        "dirt_level": 0.95,
+        "danger_tint": true
+      },
+      "label": {
+        "text": "SEM PRESSÃO",
+        "metric": "ALCANCE CURTO",
+        "anchor_part": "tank",
+        "y_ratio": 0.26,
+        "tone": "problem"
+      },
+      "sfx_cue": "whoosh",
+      "sfx_gain_db": -22.0
+    },
+    {
+      "id": "b10_sol_bomba_payoff",
+      "kind": "payoff",
+      "narration": "Então você fecha o circuito com uma bomba compacta e gotejamento. Em poucas chuvas, o sistema de 1.800 reais se paga regando o jardim e lavando o quintal o ano inteiro.",
+      "duration_sec": 12.5,
+      "trigger_word": "bomba",
+      "camera": {
+        "pos": [16.0, 9.8, 17.5],
+        "look_at": [2.2, 1.8, 1.0],
+        "fov": 42,
+        "ease": "smooth"
+      },
+      "parts_add": [
+        {
+          "id": "pump",
+          "type": "pump",
+          "pos": [4.95, 0.0, 2.2],
+          "color": "#394856",
+          "accent_color": "#E04F3E",
+          "anim": "scale_pop",
+          "anim_duration_sec": 0.45
+        },
+        {
+          "id": "drip",
+          "type": "drip_network",
+          "pos": [2.5, 0.0, 5.2],
+          "color": "#6E4C32",
+          "accent_color": "#2AA876",
+          "anim": "slide_up",
+          "anim_duration_sec": 0.65
+        }
+      ],
+      "effects": {
+        "rain_intensity": 0.0,
+        "water_level": 0.92,
+        "dirt_level": 0.95,
+        "debris_flow": 0.0
+      },
+      "label": {
+        "text": "SISTEMA COMPLETO",
+        "metric": "R$ 1.800 · 5.000 L",
+        "anchor_part": "drip",
+        "y_ratio": 0.22,
+        "tone": "solution"
+      },
+      "sfx_cue": "sub_hit",
+      "sfx_gain_db": -15.0
+    }
+  ],
+  "cta_question": "Você instalaria esse sistema de captação na sua casa ou prefere começar por uma bombona de 200 litros?"
+}

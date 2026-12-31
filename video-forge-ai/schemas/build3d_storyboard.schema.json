@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://video-forge-ai.local/schemas/build3d_storyboard.schema.json",
+  "title": "Storyboard de Construção 3D Acumulativa (9:16)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "project_id",
+    "title",
+    "fps",
+    "width",
+    "height",
+    "palette",
+    "caption_zone",
+    "scene",
+    "beats",
+    "cta_question"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "project_id": { "type": "string" },
+    "title": { "type": "string" },
+    "fps": { "type": "integer", "minimum": 24, "maximum": 60 },
+    "width": { "type": "integer", "minimum": 360 },
+    "height": { "type": "integer", "minimum": 640 },
+    "palette": {
+      "type": "object",
+      "required": [
+        "sky_hex",
+        "horizon_hex",
+        "ground_hex",
+        "accent_hex",
+        "danger_hex",
+        "ok_hex",
+        "label_bg_hex",
+        "label_text_hex"
+      ],
+      "properties": {
+        "sky_hex": { "type": "string" },
+        "horizon_hex": { "type": "string" },
+        "ground_hex": { "type": "string" },
+        "accent_hex": { "type": "string" },
+        "danger_hex": { "type": "string" },
+        "ok_hex": { "type": "string" },
+        "label_bg_hex": { "type": "string" },
+        "label_text_hex": { "type": "string" }
+      }
+    },
+    "caption_zone": {
+      "type": "object",
+      "required": ["margin_v", "band_height_px"],
+      "properties": {
+        "margin_v": { "type": "integer", "minimum": 0, "maximum": 900 },
+        "band_height_px": { "type": "integer", "minimum": 80, "maximum": 480 },
+        "font_size": { "type": "integer", "minimum": 24, "maximum": 120 }
+      }
+    },
+    "hook_card": {
+      "type": "object",
+      "properties": {
+        "line_top": { "type": "string", "maxLength": 36 },
+        "line_accent": { "type": "string", "maxLength": 36 },
+        "exit_sec": { "type": "number", "minimum": 0.5, "maximum": 5.0 }
+      }
+    },
+    "audio": {
+      "type": "object",
+      "properties": {
+        "use_bed": { "type": "boolean" },
+        "target_lufs": { "type": "number", "minimum": -24.0, "maximum": -9.0 },
+        "voice_flow": { "type": "string", "const": "narration" },
+        "note": { "type": "string" }
+      }
+    },
+    "scene": {
+      "type": "object",
+      "required": ["seed", "environment"],
+      "properties": {
+        "seed": { "type": "integer" },
+        "environment": {
+          "type": "string",
+          "enum": ["outdoor_yard", "urban_lot", "desert_flat", "coastal_ridge"]
+        },
+        "ground_size": { "type": "number", "minimum": 20, "maximum": 240 },
+        "exposure": { "type": "number", "minimum": 0.4, "maximum": 2.2 },
+        "fog_near": { "type": "number", "minimum": 5 },
+        "fog_far": { "type": "number", "minimum": 15 },
+        "rain": { "type": "boolean" }
+      }
+    },
+    "beats": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "narration", "duration_sec", "camera"],
+        "properties": {
+          "id": { "type": "string" },
+          "kind": {
+            "type": "string",
+            "enum": ["hook", "problem", "solution", "payoff"]
+          },
+          "narration": { "type": "string" },
+          "duration_sec": { "type": "number", "minimum": 0.5, "maximum": 40.0 },
+          "trigger_word": { "type": "string" },
+          "trigger_offset_sec": { "type": "number", "minimum": 0.0, "maximum": 35.0 },
+          "camera": {
+            "type": "object",
+            "required": ["pos", "look_at"],
+            "properties": {
+              "pos": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": { "type": "number" }
+              },
+              "look_at": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": { "type": "number" }
+              },
+              "fov": { "type": "number", "minimum": 20, "maximum": 75 },
+              "ease": { "type": "string", "enum": ["smooth", "linear", "snap"] }
+            }
+          },
+          "parts_add": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "type"],
+              "properties": {
+                "id": { "type": "string" },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "ground_pad",
+                    "house",
+                    "gutter",
+                    "downspout",
+                    "first_flush",
+                    "filter_box",
+                    "tank",
+                    "overflow_pipe",
+                    "pump",
+                    "drip_network",
+                    "rain_cloud",
+                    "debris_leaves",
+                    "box",
+                    "cylinder",
+                    "pipe",
+                    "cone",
+                    "slab",
+                    "arch"
+                  ]
+                },
+                "pos": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": { "type": "number" }
+                },
+                "rot": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": { "type": "number" }
+                },
+                "scale": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": { "type": "number" }
+                },
+                "color": { "type": "string" },
+                "accent_color": { "type": "string" },
+                "metalness": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                "roughness": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                "anim": {
+                  "type": "string",
+                  "enum": ["none", "drop", "scale_pop", "slide_up", "grow_y"]
+                },
+                "anim_duration_sec": { "type": "number", "minimum": 0.1, "maximum": 3.0 },
+                "params": { "type": "object" }
+              }
+            }
+          },
+          "parts_hide": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "effects": {
+            "type": "object",
+            "properties": {
+              "rain_intensity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+              "water_level": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+              "dirt_level": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+              "debris_flow": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+              "highlight_part": { "type": "string" },
+              "danger_tint": { "type": "boolean" }
+            }
+          },
+          "label": {
+            "type": "object",
+            "required": ["text"],
+            "properties": {
+              "text": { "type": "string", "maxLength": 36 },
+              "metric": { "type": "string", "maxLength": 24 },
+              "anchor_part": { "type": "string" },
+              "anchor_world": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": { "type": "number" }
+              },
+              "y_ratio": { "type": "number", "minimum": 0.1, "maximum": 0.68 },
+              "tone": {
+                "type": "string",
+                "enum": ["neutral", "problem", "solution", "accent"]
+              }
+            }
+          },
+          "sfx_cue": {
+            "type": "string",
+            "enum": [
+              "none",
+              "click",
+              "paper_land",
+              "whoosh",
+              "whoosh_long",
+              "sub_hit",
+              "marker",
+              "chalk",
+              "horn_distant"
+            ]
+          },
+          "sfx_gain_db": { "type": "number", "minimum": -40.0, "maximum": -3.0 }
+        }
+      }
+    },
+    "cta_question": { "type": "string" }
+  }
+}
