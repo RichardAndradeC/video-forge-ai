@@ -9,8 +9,12 @@ Reaproveita integralmente os módulos existentes do `video-forge-ai` sem modific
 - `qa_check.py`: auditoria técnica/visual + `<video>.folha.png`.
 
 Destaques de engenharia:
-- Servidor HTTP local com MIME explícito para `.js`/`.mjs` (`application/javascript`) e
-  `.ttf` (`font/ttf`), evitando bloqueio de ES Modules no Windows/Chromium.
+- Bundle 100% offline servido via interceptação de rota do Playwright (`page.route`) com
+  MIME explícito para `.js`/`.mjs` (`application/javascript`) e `.ttf` (`font/ttf`),
+  dispensando servidor HTTP local e funcionando tanto com Chromium da plataforma quanto
+  com Playwright padrão.
+- Suporte a `--chromium-path` ou variáveis de ambiente (`VF_CHROMIUM_PATH`,
+  `CHROMIUM_PATH`, `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`) para apontar o executável.
 - Staging 100% offline em `.render_stage/` copiando `assets/vendor/three/` e `assets/fonts/`.
 - Lookup normalizado de `trigger_word` em `palavras.json` para alinhar peça + SFX à palavra falada.
 - Modo `--emit-project` para gerar `project.json` pronto para `build_audio.py --no-bed`.
@@ -23,14 +27,15 @@ import argparse
 import functools
 import http.server
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
-import threading
 import unicodedata
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from ass_captions import build_ass_karaoke
 from build3d_guard import VALID_SFX_CUES, check_build3d_storyboard
@@ -51,6 +56,26 @@ from viral_preset import resolve_viral_preset
 CONFIG_MARKER = "<!-- VF_BUILD3D_CONFIG -->"
 DEFAULT_TEMPLATE_PATH = REPO_ROOT / "templates" / "scene_build3d_base.html"
 DEFAULT_VENDOR_THREE_DIR = REPO_ROOT / "assets" / "vendor" / "three"
+STAGE_ORIGIN = "https://build3d.local"
+CHROMIUM_ENV_VARS: tuple[str, ...] = (
+    "VF_CHROMIUM_PATH",
+    "CHROMIUM_PATH",
+    "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH",
+)
+MIME_TYPES: dict[str, str] = {
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".ttf": "font/ttf",
+    ".woff2": "font/woff2",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+}
 
 
 def normalize_token(text: str) -> str:
@@ -199,8 +224,47 @@ def inject_build3d_config_html(scene_html: str, config: dict[str, Any]) -> str:
     raise ValueError("Template HTML não possui marcador <!-- VF_BUILD3D_CONFIG --> nem tag </head>.")
 
 
+def resolve_chromium_path(cli_path: str | None = None) -> str | None:
+    """Resolve `executable_path` via `--chromium-path` ou variáveis de ambiente conhecidas."""
+    if cli_path and cli_path.strip():
+        return cli_path.strip()
+    for env_key in CHROMIUM_ENV_VARS:
+        val = (os.environ.get(env_key) or "").strip()
+        if val:
+            return val
+    return None
+
+
+def resolve_stage_route_response(
+    stage_dir: Path,
+    request_url: str,
+    *,
+    origin: str = STAGE_ORIGIN,
+) -> tuple[int, str, bytes] | None:
+    """Resolve uma URL da origem virtual do stage em `(status, content_type, body)`.
+
+    Retorna `None` para qualquer URL fora de `origin` (permite `route.abort()` estrito,
+    garantindo execução 100% offline sem servidor HTTP local).
+    """
+    origin_clean = origin.rstrip("/")
+    if not (request_url == origin_clean or request_url.startswith(origin_clean + "/")):
+        return None
+    parsed = urlsplit(request_url)
+    rel = unquote(parsed.path).lstrip("/") or "index.html"
+    stage_root = stage_dir.resolve()
+    target = (stage_root / rel).resolve()
+    try:
+        target.relative_to(stage_root)
+    except ValueError:
+        return (403, "text/plain; charset=utf-8", b"Forbidden")
+    if not target.is_file():
+        return (404, "text/plain; charset=utf-8", b"Not Found")
+    ctype = MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
+    return (200, ctype, target.read_bytes())
+
+
 def make_mime_handler(directory: Path):
-    """Cria handler HTTP local com MIME explícito para ES Modules e fontes TTF (Windows-safe)."""
+    """Cria handler HTTP local com MIME explícito (mantido para compatibilidade/inspeção manual)."""
 
     class Build3DHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         extensions_map = {
@@ -218,15 +282,6 @@ def make_mime_handler(directory: Path):
             return  # silencia logs ruidosos por frame/request
 
     return functools.partial(Build3DHTTPRequestHandler, directory=str(directory))
-
-
-def _serve_dir(directory: Path) -> tuple[http.server.ThreadingHTTPServer, int]:
-    handler = make_mime_handler(directory)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return server, port
 
 
 def stage_build3d_bundle(
@@ -389,7 +444,12 @@ def main() -> int:
     parser.add_argument("--words", default=None, help="palavras.json (ativa lookup trigger_word + legenda ASS).")
     parser.add_argument("--audio", default=None, help="mix_final.wav (ou voz.wav com --apply-loudnorm).")
     parser.add_argument("--out", required=True, help="Saída .mp4 (ou pasta de frames com --preview).")
-    parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica", "ritmo_narracao"], default="retencao_dinamica")
+    parser.add_argument("--viral-preset", choices=["off", "retencao_dinamica", "ritmo_narracao"], default="ritmo_narracao")
+    parser.add_argument(
+        "--chromium-path",
+        default=None,
+        help="Caminho opcional do executável Chromium (ou use VF_CHROMIUM_PATH / CHROMIUM_PATH / PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH).",
+    )
     parser.add_argument("--apply-loudnorm", action="store_true", help="Roda loudnorm 2-passadas no áudio informado.")
     parser.add_argument("--no-captions", action="store_true", help="Não queima legenda ASS karaokê no vídeo.")
     parser.add_argument("--preview", action="store_true", help="Salva PNGs dos momentos-chave + checa label bounds.")
@@ -493,150 +553,164 @@ def main() -> int:
             "viralPreset": preset_cfg["name"],
         },
     )
+    chromium_path = resolve_chromium_path(args.chromium_path)
+    if chromium_path and not Path(chromium_path).is_file():
+        print(f"[ERRO] Executável Chromium não encontrado em: {chromium_path}", file=sys.stderr)
+        return 1
+
     stage_build3d_bundle(stage_dir, injected_html)
-    server, port = _serve_dir(stage_dir)
-    url = f"http://127.0.0.1:{port}/index.html"
+    url = f"{STAGE_ORIGIN}/index.html"
 
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(
-                headless=True,
-                args=[
-                    "--use-gl=angle",
-                    "--use-angle=swiftshader-webgl",
-                    "--enable-webgl",
-                    "--ignore-gpu-blocklist",
-                    "--enable-unsafe-swiftshader",
-                ],
-            )
-            page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=1)
-            console_errors: list[str] = []
-            page.on("pageerror", lambda err: console_errors.append(str(err)))
-            page.goto(url, wait_until="networkidle")
-            page.evaluate("() => window.prewarm()")
+    with sync_playwright() as p:
+        launch_kwargs: dict[str, Any] = {
+            "headless": True,
+            "args": [
+                "--use-gl=angle",
+                "--use-angle=swiftshader-webgl",
+                "--enable-webgl",
+                "--ignore-gpu-blocklist",
+                "--enable-unsafe-swiftshader",
+            ],
+        }
+        if chromium_path:
+            launch_kwargs["executable_path"] = chromium_path
+        browser = p.chromium.launch(**launch_kwargs)
+        page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=1)
+        console_errors: list[str] = []
+        page.on("pageerror", lambda err: console_errors.append(str(err)))
 
-            if args.preview:
-                preview_dir = out_path if out_path.suffix == "" else out_path.parent / "preview_frames"
-                preview_dir.mkdir(parents=True, exist_ok=True)
-                bounds_report: list[dict[str, Any]] = []
-                for idx, tl in enumerate(timeline):
-                    ts = round(float(tl["trigger_time_sec"]) + 0.65, 2)
-                    ts = min(ts, float(tl["end_sec"]) - 0.1)
-                    page.evaluate("(t) => window.renderAt(t)", ts)
-                    frame_file = preview_dir / f"beat_{idx:02d}_{tl['id']}_{ts:.2f}s.png"
-                    page.screenshot(path=str(frame_file), type="png")
-                    bounds = page.evaluate("() => window.getLabelBounds()")
-                    bounds_report.append({"beat": tl["id"], "t_sec": ts, **bounds})
-                save_json(preview_dir / "label_bounds.json", {"console_errors": console_errors, "beats": bounds_report})
-                browser.close()
-                overlaps = [b["beat"] for b in bounds_report if b.get("overlapsCaption")]
-                if overlaps:
-                    print(f"[ERRO] Sobreposição de rótulo na faixa de legenda: {', '.join(overlaps)}", file=sys.stderr)
-                    return 1
-                print(f"[OK] {len(bounds_report)} frames de preview salvos em {preview_dir}.")
-                return 0
+        def _handle_stage_route(route: Any) -> None:
+            resp = resolve_stage_route_response(stage_dir, route.request.url)
+            if resp is None:
+                route.abort()
+                return
+            status, ctype, body = resp
+            route.fulfill(status=status, content_type=ctype, body=body)
 
-            ffmpeg = find_ffmpeg()
-            if not ffmpeg:
-                browser.close()
-                raise RuntimeError("FFmpeg não encontrado no PATH.")
+        page.route("**/*", _handle_stage_route)
+        page.goto(url, wait_until="networkidle")
+        page.evaluate("() => window.prewarm()")
 
-            ass_path: Path | None = None
-            if will_burn_captions:
-                cap_zone = sb.get("caption_zone") or {}
-                ass_text = build_ass_karaoke(
-                    words_list,
-                    width=width,
-                    height=height,
-                    font_size=int(cap_zone.get("font_size", 58)),
-                    primary_hex=preset_cfg["primary_hex"],
-                    highlight_hex=preset_cfg["highlight_hex"],
-                    outline_hex=preset_cfg["outline_hex"],
-                    margin_v=int(cap_zone.get("margin_v", 380)),
-                    kinetic=bool(preset_cfg["kinetic_captions"]),
-                    power_word_hex=preset_cfg["power_word_hex"],
-                )
-                ass_path = out_path.with_suffix(".ass")
-                ass_path.parent.mkdir(parents=True, exist_ok=True)
-                ass_path.write_text(ass_text, encoding="utf-8")
-
-            audio_path = Path(args.audio).resolve() if args.audio else None
-            target_lufs = float((sb.get("audio") or {}).get("target_lufs", -14.0))
-            ff_cmd = build_ffmpeg_command(
-                ffmpeg,
-                out_path=out_path,
-                fps=fps,
-                duration_sec=total_dur,
-                audio_path=audio_path,
-                ass_path=ass_path,
-                apply_loudnorm=bool(args.apply_loudnorm),
-                target_lufs=target_lufs,
-                png_pipe=not args.jpg_pipe,
-                crf=args.crf,
-            )
-
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-            assert proc.stdin is not None
-            pipe_error: str | None = None
-            try:
-                for f in range(total_frames):
-                    ts = f / fps
-                    page.evaluate("(t) => window.renderAt(t)", ts)
-                    frame_bytes = (
-                        page.screenshot(type="jpeg", quality=92)
-                        if args.jpg_pipe
-                        else page.screenshot(type="png")
-                    )
-                    try:
-                        proc.stdin.write(frame_bytes)
-                    except (BrokenPipeError, OSError) as exc:
-                        pipe_error = f"Pipe do FFmpeg encerrado no frame {f}/{total_frames}: {exc}"
-                        break
-            finally:
-                try:
-                    proc.stdin.close()
-                except OSError:
-                    pass
-                stderr_out = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
-                proc.wait()
-                browser.close()
-
-            if pipe_error or proc.returncode != 0:
-                tail = (stderr_out or "")[-800:]
-                raise RuntimeError(f"{pipe_error or f'FFmpeg retornou código {proc.returncode}'}\n{tail}")
-            if console_errors:
-                print(f"[AVISO] Erros JS no console WebGL: {'; '.join(console_errors[:3])}", file=sys.stderr)
-
-            write_render_manifest(
-                out_path,
-                viral_preset=preset_cfg["name"],
-                captions_burned=will_burn_captions,
-                caption_style=("kinetic_karaoke" if preset_cfg["kinetic_captions"] else "karaoke") if will_burn_captions else None,
-                storyboard=str(sb_path),
-                words=str(words_path_resolved) if words_path_resolved else None,
-                source="render_build3d",
-                extra={"flow": "build3d", "total_frames": total_frames, "duration_sec": total_dur},
-            )
-            print(f"[OK] build3d renderizado: {out_path} ({total_frames} frames, captions_burned={will_burn_captions}).")
-
-            if not args.skip_qa:
-                expected_fmt = "9:16" if height > width else "16:9"
-                qa_report = run_media_qa(
-                    out_path,
-                    expected_format=expected_fmt,
-                    target_lufs=target_lufs,
-                    expect_captions_burned=will_burn_captions,
-                    strict=args.strict,
-                    report_out=out_path.with_suffix(".qa.json"),
-                )
-                if not qa_report["passed"]:
-                    return 1
-            else:
-                print("[AVISO] --skip-qa ativo: auditoria visual automática foi pulada.", file=sys.stderr)
+        if args.preview:
+            preview_dir = out_path if out_path.suffix == "" else out_path.parent / "preview_frames"
+            preview_dir.mkdir(parents=True, exist_ok=True)
+            bounds_report: list[dict[str, Any]] = []
+            for idx, tl in enumerate(timeline):
+                ts = round(float(tl["trigger_time_sec"]) + 0.65, 2)
+                ts = min(ts, float(tl["end_sec"]) - 0.1)
+                page.evaluate("(t) => window.renderAt(t)", ts)
+                frame_file = preview_dir / f"beat_{idx:02d}_{tl['id']}_{ts:.2f}s.png"
+                page.screenshot(path=str(frame_file), type="png")
+                bounds = page.evaluate("() => window.getLabelBounds()")
+                bounds_report.append({"beat": tl["id"], "t_sec": ts, **bounds})
+            save_json(preview_dir / "label_bounds.json", {"console_errors": console_errors, "beats": bounds_report})
+            browser.close()
+            overlaps = [b["beat"] for b in bounds_report if b.get("overlapsCaption")]
+            if overlaps:
+                print(f"[ERRO] Sobreposição de rótulo na faixa de legenda: {', '.join(overlaps)}", file=sys.stderr)
+                return 1
+            print(f"[OK] {len(bounds_report)} frames de preview salvos em {preview_dir}.")
             return 0
-    finally:
-        server.shutdown()
+
+        ffmpeg = find_ffmpeg()
+        if not ffmpeg:
+            browser.close()
+            raise RuntimeError("FFmpeg não encontrado no PATH.")
+
+        ass_path: Path | None = None
+        if will_burn_captions:
+            cap_zone = sb.get("caption_zone") or {}
+            ass_text = build_ass_karaoke(
+                words_list,
+                width=width,
+                height=height,
+                font_size=int(cap_zone.get("font_size", 58)),
+                primary_hex=preset_cfg["primary_hex"],
+                highlight_hex=preset_cfg["highlight_hex"],
+                outline_hex=preset_cfg["outline_hex"],
+                margin_v=int(cap_zone.get("margin_v", 380)),
+                kinetic=bool(preset_cfg["kinetic_captions"]),
+                power_word_hex=preset_cfg["power_word_hex"],
+            )
+            ass_path = out_path.with_suffix(".ass")
+            ass_path.parent.mkdir(parents=True, exist_ok=True)
+            ass_path.write_text(ass_text, encoding="utf-8")
+
+        audio_path = Path(args.audio).resolve() if args.audio else None
+        target_lufs = float((sb.get("audio") or {}).get("target_lufs", -14.0))
+        ff_cmd = build_ffmpeg_command(
+            ffmpeg,
+            out_path=out_path,
+            fps=fps,
+            duration_sec=total_dur,
+            audio_path=audio_path,
+            ass_path=ass_path,
+            apply_loudnorm=bool(args.apply_loudnorm),
+            target_lufs=target_lufs,
+            png_pipe=not args.jpg_pipe,
+            crf=args.crf,
+        )
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        assert proc.stdin is not None
+        pipe_error: str | None = None
+        try:
+            for f in range(total_frames):
+                ts = f / fps
+                page.evaluate("(t) => window.renderAt(t)", ts)
+                frame_bytes = (
+                    page.screenshot(type="jpeg", quality=92)
+                    if args.jpg_pipe
+                    else page.screenshot(type="png")
+                )
+                try:
+                    proc.stdin.write(frame_bytes)
+                except (BrokenPipeError, OSError) as exc:
+                    pipe_error = f"Pipe do FFmpeg encerrado no frame {f}/{total_frames}: {exc}"
+                    break
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            stderr_out = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+            proc.wait()
+            browser.close()
+
+        if pipe_error or proc.returncode != 0:
+            tail = (stderr_out or "")[-800:]
+            raise RuntimeError(f"{pipe_error or f'FFmpeg retornou código {proc.returncode}'}\n{tail}")
+        if console_errors:
+            print(f"[AVISO] Erros JS no console WebGL: {'; '.join(console_errors[:3])}", file=sys.stderr)
+
+        write_render_manifest(
+            out_path,
+            viral_preset=preset_cfg["name"],
+            captions_burned=will_burn_captions,
+            caption_style=("kinetic_karaoke" if preset_cfg["kinetic_captions"] else "karaoke") if will_burn_captions else None,
+            storyboard=str(sb_path),
+            words=str(words_path_resolved) if words_path_resolved else None,
+            source="render_build3d",
+            extra={"flow": "build3d", "total_frames": total_frames, "duration_sec": total_dur},
+        )
+        print(f"[OK] build3d renderizado: {out_path} ({total_frames} frames, captions_burned={will_burn_captions}).")
+
+        if not args.skip_qa:
+            expected_fmt = "9:16" if height > width else "16:9"
+            qa_report = run_media_qa(
+                out_path,
+                expected_format=expected_fmt,
+                target_lufs=target_lufs,
+                expect_captions_burned=will_burn_captions,
+                strict=args.strict,
+                report_out=out_path.with_suffix(".qa.json"),
+            )
+            if not qa_report["passed"]:
+                return 1
+        else:
+            print("[AVISO] --skip-qa ativo: auditoria visual automática foi pulada.", file=sys.stderr)
+        return 0
 
 
 if __name__ == "__main__":

@@ -76,5 +76,6 @@ Acione esta skill quando o pedido envolver:
    - O `qa_check.py` roda automaticamente gerando `<out>.qa.json` e `<out>.folha.png`.
 
 ## Pré-Requisito Local de WebGL
-- Requer `playwright` + Chromium (`pip install playwright && python -m playwright install chromium`) apenas para `--preview` e render real.
+- Requer `playwright` + Chromium (`pip install playwright && python -m playwright install chromium`) apenas para `--preview` e render real. Para usar um Chromium já instalado no sistema, passe `--chromium-path /caminho/chromium` ou defina `VF_CHROMIUM_PATH`, `CHROMIUM_PATH` ou `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`.
+- O bundle é servido via interceptação de rota do Playwright (`page.route`), sem servidor HTTP local.
 - O Three.js (`assets/vendor/three/`) e as fontes (`assets/fonts/`) já estão vendorizados localmente — zero dependência de internet em tempo de render.

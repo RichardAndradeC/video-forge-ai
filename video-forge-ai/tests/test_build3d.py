@@ -234,6 +234,68 @@ class TestBuild3DModule(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_route_interception_mime_offline_and_traversal_guard(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="vf_b3d_route_") as td:
+            stage = Path(td) / ".render_stage"
+            injected = render_build3d.inject_build3d_config_html(self.tpl_html, {"storyboard": self.sb, "timeline": []})
+            render_build3d.stage_build3d_bundle(stage, injected)
+
+            r_html = render_build3d.resolve_stage_route_response(stage, f"{render_build3d.STAGE_ORIGIN}/")
+            self.assertIsNotNone(r_html)
+            assert r_html is not None
+            self.assertEqual(r_html[0], 200)
+            self.assertIn("text/html", r_html[1])
+
+            r_js = render_build3d.resolve_stage_route_response(
+                stage, f"{render_build3d.STAGE_ORIGIN}/vendor/three/three.module.js"
+            )
+            assert r_js is not None
+            self.assertEqual(r_js[0], 200)
+            self.assertIn("application/javascript", r_js[1])
+            self.assertGreater(len(r_js[2]), 1000)
+
+            r_ttf = render_build3d.resolve_stage_route_response(
+                stage, f"{render_build3d.STAGE_ORIGIN}/fonts/Anton-Regular.ttf"
+            )
+            assert r_ttf is not None
+            self.assertEqual(r_ttf[0], 200)
+            self.assertEqual(r_ttf[1], "font/ttf")
+
+            r_missing = render_build3d.resolve_stage_route_response(stage, f"{render_build3d.STAGE_ORIGIN}/nao_existe.js")
+            assert r_missing is not None
+            self.assertEqual(r_missing[0], 404)
+
+            r_trav = render_build3d.resolve_stage_route_response(stage, f"{render_build3d.STAGE_ORIGIN}/../../etc/passwd")
+            assert r_trav is not None
+            self.assertEqual(r_trav[0], 403)
+
+            # URL externa deve retornar None (aciona route.abort() estrito no Playwright)
+            self.assertIsNone(render_build3d.resolve_stage_route_response(stage, "https://cdn.exemplo.com/three.js"))
+
+    def test_resolve_chromium_path_cli_and_env(self) -> None:
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(render_build3d.resolve_chromium_path(None))
+            self.assertEqual(render_build3d.resolve_chromium_path("/opt/chrome"), "/opt/chrome")
+
+        with mock.patch.dict(os.environ, {"PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH": "/env/pw"}, clear=True):
+            self.assertEqual(render_build3d.resolve_chromium_path(None), "/env/pw")
+        with mock.patch.dict(
+            os.environ,
+            {"CHROMIUM_PATH": "/env/ch", "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH": "/env/pw"},
+            clear=True,
+        ):
+            self.assertEqual(render_build3d.resolve_chromium_path(None), "/env/ch")
+        with mock.patch.dict(
+            os.environ,
+            {"VF_CHROMIUM_PATH": "/env/vf", "CHROMIUM_PATH": "/env/ch"},
+            clear=True,
+        ):
+            self.assertEqual(render_build3d.resolve_chromium_path(None), "/env/vf")
+            self.assertEqual(render_build3d.resolve_chromium_path("/cli/bin"), "/cli/bin")
+
     def test_dry_run_and_emit_project_cli(self) -> None:
         with tempfile.TemporaryDirectory(prefix="vf_b3d_dry_") as td:
             out_mp4 = Path(td) / "ep3d.mp4"
@@ -261,6 +323,7 @@ class TestBuild3DModule(unittest.TestCase):
             plan = json.loads(plan_path.read_text(encoding="utf-8"))
             self.assertTrue(plan["guard_passed"])
             self.assertEqual(plan["flow"], "build3d")
+            self.assertEqual(plan["viral_preset"], "ritmo_narracao")
             self.assertEqual(len(plan["timeline"]), 9)
             proj = json.loads(proj_json.read_text(encoding="utf-8"))
             self.assertFalse(proj["audio_bed"]["enabled"])
