@@ -16,8 +16,10 @@ Acione esta skill quando o pedido envolver:
 
 ## Fluxo Obrigatório (Zero Edição no Restante do Repo)
 1. **Storyboard (`schemas/build3d_storyboard.schema.json`):**
-   - Parta de `templates/build3d_exemplo.json` (100% original — nunca copie tema, personagem ou roteiro de terceiros).
-   - Todo beat exige `kind` explícito (`"hook" | "problem" | "solution" | "payoff"`) para validação determinística da cadeia.
+   - Parta de `templates/build3d_exemplo.json` (exemplo genérico de energia solar residencial — 100% original, nunca copie tema, personagem ou roteiro de terceiros).
+   - Prefira as primitivas genéricas compostas (`base`, `panel`, `tap`, `tree`, `character`, `house`, `box`, `cylinder`, `pipe`, `cone`, `slab`, `arch`). Tipos desconhecidos **reprovam** no guard e lançam erro no template (sem fallback silencioso para `box`).
+   - Ative o personagem reativo via `scene.character.enabled: true` (reage por pose a `hook`, `problem`, `solution` e `payoff`).
+   - Todo beat exige `kind` explícito (`"hook" | "problem" | "solution" | "payoff"`) sem dois `problem` seguidos; todo beat com `parts_add` exige `label.text` e todo `payoff` exige número concreto.
    - Use `trigger_word` para cravar a entrada da peça e do SFX exatamente na palavra falada.
    - Em `sfx_cue`, use **apenas** tipos reais de `scripts/build_audio.py`: `none`, `click`, `paper_land`, `whoosh`, `whoosh_long`, `sub_hit`, `marker`, `chalk`, `horn_distant` (não existe `"pop"`).
 2. **Portão Pré-Render (`scripts/build3d_guard.py`):**
@@ -46,10 +48,11 @@ Acione esta skill quando o pedido envolver:
      --words work/audio/palavras.json \
      --project work/audio/project.json \
      --no-bed \
-     --viral-preset retencao_dinamica \
+     --viral-preset ritmo_narracao \
      --out work/audio
    ```
    Com `--no-bed` e preset viral ativo, o `build_audio.py` aplica room tone rosa a `-50 dBFS` e normaliza em `-14 LUFS`.
+   **Regra de consistência:** use o **mesmo** `--viral-preset` nas três etapas (`generate_voice.py`, `build_audio.py` e `render_build3d.py`). Se trocar para `retencao_dinamica`, troque nas três.
 5. **Preview de quadros-chave (checagem de rótulos vs. legenda):**
    ```bash
    python3 video-forge-ai/scripts/render_build3d.py \
@@ -66,7 +69,7 @@ Acione esta skill quando o pedido envolver:
      --words work/audio/palavras.json \
      --audio work/audio/mix_final.wav \
      --out work/build3d.mp4 \
-     --viral-preset retencao_dinamica \
+     --viral-preset ritmo_narracao \
      --strict
    ```
    - O render já queima a legenda ASS cinética na mesma passada e grava `<out>.render.json` com `captions_burned: true`. **Nunca** rode `ass_captions.py` por cima de um vídeo já marcado com `captions_burned: true`.

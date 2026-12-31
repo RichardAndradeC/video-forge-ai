@@ -8,6 +8,9 @@ Valida um `build3d_storyboard.json` antes de acionar Playwright/WebGL ou FFmpeg:
   determinística — sem heurística textual.
 - `valid_sfx_cues`: aceita apenas tipos reais de `build_audio.synthesize_sfx()` ou `"none"`
   (reprova `"pop"` e nomes desconhecidos).
+- `valid_part_types`: aceita apenas peças existentes em `BUILDERS` (sem fallback silencioso para `box`).
+- `every_part_labeled`: todo beat com `parts_add` não-vazio exige `label.text`.
+- `payoff_has_number`: exige número concreto (`\\d`) no `narration` ou `label.metric` do `payoff`.
 - `label_outside_caption_zone`: garante que rótulos não invadam a faixa reservada à
   legenda cinética (`height - margin_v - band_height_px`).
 - `no_duplicate_part_ids`: impede colisão de IDs em `parts_add[]`.
@@ -39,6 +42,37 @@ VALID_SFX_CUES: frozenset[str] = frozenset(
         "marker",
         "chalk",
         "horn_distant",
+    }
+)
+
+# Espelho exato de BUILDERS em templates/scene_build3d_base.html e schemas/build3d_storyboard.schema.json
+VALID_PART_TYPES: frozenset[str] = frozenset(
+    {
+        # Primitivas genéricas compostas (independentes de tema)
+        "base",
+        "panel",
+        "tap",
+        "tree",
+        "character",
+        "house",
+        "box",
+        "cylinder",
+        "pipe",
+        "cone",
+        "slab",
+        "arch",
+        # Peças hidráulicas/legadas
+        "ground_pad",
+        "gutter",
+        "downspout",
+        "first_flush",
+        "filter_box",
+        "tank",
+        "overflow_pipe",
+        "pump",
+        "drip_network",
+        "rain_cloud",
+        "debris_leaves",
     }
 )
 
@@ -127,9 +161,12 @@ def check_build3d_storyboard(
                 chain_issues.append("ausência de beat kind='solution'")
             if kinds[-1] not in {"payoff", "solution"}:
                 chain_issues.append(f"último beat deve ser 'payoff' ou 'solution' (recebido {kinds[-1]!r})")
-        # Bloqueia 3 beats consecutivos do mesmo tipo (ex.: problem, problem, problem)
+        # Nunca permite dois `problem` seguidos; bloqueia 3 beats consecutivos do mesmo tipo
         run_len = 1
         for i in range(1, len(kinds)):
+            if kinds[i] == "problem" and kinds[i - 1] == "problem":
+                chain_issues.append(f"dois beats 'problem' consecutivos nos índices {i - 1} e {i}")
+                break
             if kinds[i] == kinds[i - 1]:
                 run_len += 1
                 if run_len >= 3:
@@ -185,6 +222,67 @@ def check_build3d_storyboard(
         add_check("no_duplicate_part_ids", False, f"IDs duplicados em parts_add: {', '.join(sorted(set(dup_parts)))}")
     else:
         add_check("no_duplicate_part_ids", True, f"{len(seen_parts)} peça(s) com IDs únicos.")
+
+    # 5b) valid_part_types (impede fallback silencioso para box)
+    bad_types: list[str] = []
+    for idx, b in enumerate(beats):
+        if not isinstance(b, dict):
+            continue
+        bid = str(b.get("id") or f"beat_{idx + 1}")
+        for p in b.get("parts_add") or []:
+            if not isinstance(p, dict):
+                continue
+            ptype = str(p.get("type") or "").strip()
+            if ptype not in VALID_PART_TYPES:
+                bad_types.append(f"{bid}:{p.get('id', '?')}={ptype!r}")
+    if bad_types:
+        add_check(
+            "valid_part_types",
+            False,
+            f"tipo(s) de peça desconhecido(s) (sem fallback para box): {', '.join(bad_types)}.",
+        )
+    else:
+        add_check("valid_part_types", True, "todos os tipos de peça existem em BUILDERS.")
+
+    # 5c) every_part_labeled (peça nova exige rótulo visível no beat)
+    unlabeled_beats: list[str] = []
+    for idx, b in enumerate(beats):
+        if not isinstance(b, dict):
+            continue
+        if b.get("parts_add"):
+            lbl = b.get("label") if isinstance(b.get("label"), dict) else {}
+            if not str(lbl.get("text") or "").strip():
+                unlabeled_beats.append(str(b.get("id") or f"beat_{idx + 1}"))
+    if unlabeled_beats:
+        add_check(
+            "every_part_labeled",
+            False,
+            f"beat(s) adicionam peça sem label.text: {', '.join(unlabeled_beats)}.",
+        )
+    else:
+        add_check("every_part_labeled", True, "todo beat com peça nova possui rótulo.")
+
+    # 5d) payoff_has_number (payoff precisa de número concreto na narração ou métrica)
+    payoff_beats = [b for b in beats if isinstance(b, dict) and str(b.get("kind") or "").lower() == "payoff"]
+    if payoff_beats:
+        missing_num: list[str] = []
+        for idx, b in enumerate(payoff_beats):
+            narr = str(b.get("narration") or "")
+            metric = str((b.get("label") or {}).get("metric") or "") if isinstance(b.get("label"), dict) else ""
+            if not re.search(r"\d", f"{narr} {metric}"):
+                missing_num.append(str(b.get("id") or f"payoff_{idx + 1}"))
+        if missing_num:
+            add_check(
+                "payoff_has_number",
+                False,
+                f"beat(s) de payoff sem número concreto em narration ou label.metric: {', '.join(missing_num)}.",
+            )
+        else:
+            add_check("payoff_has_number", True, "payoff contém número concreto.")
+    elif not allow_short:
+        add_check("payoff_has_number", False, "storyboard sem beat kind='payoff' contendo número concreto.")
+    else:
+        add_check("payoff_has_number", True, "não aplicável em modo --allow-short sem payoff.")
 
     # 6) no_empty_first_beat (evita frame 0 vazio)
     first_parts = beats[0].get("parts_add") if (beats and isinstance(beats[0], dict)) else []

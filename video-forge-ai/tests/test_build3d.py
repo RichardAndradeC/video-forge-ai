@@ -75,10 +75,9 @@ class TestBuild3DModule(unittest.TestCase):
         bad = copy.deepcopy(self.sb)
         bad["beats"][0]["sfx_cue"] = "pop"  # não existe em build_audio.py
         bad["beats"][1]["kind"] = "problem"
-        bad["beats"][2]["kind"] = "problem"
-        bad["beats"][3]["kind"] = "problem"
+        bad["beats"][2]["kind"] = "problem"  # dois problem seguidos agora devem reprovar
         bad["beats"][1]["label"]["y_ratio"] = 0.78  # colide mesmo com margin_v menor
-        bad["beats"][2]["parts_add"][0]["id"] = "house"  # ID duplicado
+        bad["beats"][2]["parts_add"][0]["id"] = "casa"  # ID duplicado
         bad["caption_zone"]["margin_v"] = 200  # abaixo de 320px em 9:16
         bad["cta_question"] = "Veja https://cdn.exemplo.com/algo"
 
@@ -90,6 +89,33 @@ class TestBuild3DModule(unittest.TestCase):
         self.assertFalse(by_name["no_duplicate_part_ids"])
         self.assertFalse(by_name["caption_zone_safe"])
         self.assertFalse(by_name["no_external_urls"])
+
+    def test_guard_rejects_unknown_part_unlabeled_part_and_payoff_without_number(self) -> None:
+        bad = copy.deepcopy(self.sb)
+        bad["beats"][2]["parts_add"][0]["type"] = "painel_inexistente"
+        bad["beats"][4]["label"] = {"text": ""}
+        bad["beats"][-1]["narration"] = "Sistema pronto para economia real o ano inteiro."
+        bad["beats"][-1]["label"]["metric"] = "SISTEMA PRONTO"
+
+        checks, _ = build3d_guard.check_build3d_storyboard(bad)
+        by_name = {c["check"]: c["passed"] for c in checks}
+        self.assertFalse(by_name["valid_part_types"])
+        self.assertFalse(by_name["every_part_labeled"])
+        self.assertFalse(by_name["payoff_has_number"])
+
+    def test_schema_guard_and_template_part_types_are_synced(self) -> None:
+        schema = common.load_json(REPO_ROOT / "schemas" / "build3d_storyboard.schema.json")
+        enum_types = set(schema["properties"]["beats"]["items"]["properties"]["parts_add"]["items"]["properties"]["type"]["enum"])
+        self.assertEqual(enum_types, set(build3d_guard.VALID_PART_TYPES))
+        for generic in ("base", "panel", "tap", "tree", "character", "house", "box", "cylinder", "pipe"):
+            self.assertIn(generic, enum_types)
+            self.assertRegex(self.tpl_html, rf"\b{generic}\(spec\)")
+
+    def test_skill_uses_same_viral_preset_across_all_three_stages(self) -> None:
+        skill_txt = (REPO_ROOT / "skills" / "construtor-3d" / "SKILL.md").read_text(encoding="utf-8")
+        presets = re.findall(r"--viral-preset\s+([a-z_]+)", skill_txt)
+        self.assertGreaterEqual(len(presets), 3)
+        self.assertEqual(set(presets), {"ritmo_narracao"})
 
     def test_guard_rejects_empty_first_beat(self) -> None:
         bad = copy.deepcopy(self.sb)
@@ -169,6 +195,9 @@ class TestBuild3DModule(unittest.TestCase):
         self.assertNotIn("Date.now", self.tpl_html)
         self.assertNotIn("performance.now", self.tpl_html)
         self.assertNotIn("backdrop-filter", self.tpl_html)
+        self.assertNotIn("BUILDERS[spec.type] || BUILDERS.box", self.tpl_html)
+        self.assertIn("throw new Error(", self.tpl_html)
+        self.assertIn("function updateCharacter(", self.tpl_html)
 
     def test_stage_bundle_and_explicit_js_mime_server(self) -> None:
         with tempfile.TemporaryDirectory(prefix="vf_b3d_stage_") as td:
@@ -232,11 +261,11 @@ class TestBuild3DModule(unittest.TestCase):
             plan = json.loads(plan_path.read_text(encoding="utf-8"))
             self.assertTrue(plan["guard_passed"])
             self.assertEqual(plan["flow"], "build3d")
-            self.assertEqual(len(plan["timeline"]), 10)
+            self.assertEqual(len(plan["timeline"]), 9)
             proj = json.loads(proj_json.read_text(encoding="utf-8"))
             self.assertFalse(proj["audio_bed"]["enabled"])
             self.assertEqual(proj["target_lufs"], -14.0)
-            self.assertEqual(len(proj["sfx_events"]), 10)
+            self.assertEqual(len(proj["sfx_events"]), 9)
 
     def test_build_ffmpeg_command_bt709_and_ass(self) -> None:
         with tempfile.TemporaryDirectory(prefix="vf_b3d_ff_") as td:

@@ -85,7 +85,24 @@
         "exposure": { "type": "number", "minimum": 0.4, "maximum": 2.2 },
         "fog_near": { "type": "number", "minimum": 5 },
         "fog_far": { "type": "number", "minimum": 15 },
-        "rain": { "type": "boolean" }
+        "rain": { "type": "boolean" },
+        "character": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "pos": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": { "type": "number" }
+            },
+            "rot_y": { "type": "number" },
+            "shirt_color": { "type": "string" },
+            "pants_color": { "type": "string" },
+            "hat_color": { "type": "string" },
+            "skin_color": { "type": "string" }
+          }
+        }
       }
     },
     "beats": {
@@ -134,8 +151,19 @@
                 "type": {
                   "type": "string",
                   "enum": [
-                    "ground_pad",
+                    "base",
+                    "panel",
+                    "tap",
+                    "tree",
+                    "character",
                     "house",
+                    "box",
+                    "cylinder",
+                    "pipe",
+                    "cone",
+                    "slab",
+                    "arch",
+                    "ground_pad",
                     "gutter",
                     "downspout",
                     "first_flush",
@@ -145,13 +173,7 @@
                     "pump",
                     "drip_network",
                     "rain_cloud",
-                    "debris_leaves",
-                    "box",
-                    "cylinder",
-                    "pipe",
-                    "cone",
-                    "slab",
-                    "arch"
+                    "debris_leaves"
                   ]
                 },
                 "pos": {

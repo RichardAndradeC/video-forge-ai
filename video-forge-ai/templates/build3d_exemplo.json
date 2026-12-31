@@ -1,14 +1,14 @@
 {
   "schema_version": "1.0.0",
-  "project_id": "agua_chuva_3d_01",
-  "title": "Como captar 5.000 L de água da chuva sem contaminar o reservatório",
+  "project_id": "energia_solar_3d_01",
+  "title": "Como montar um sistema solar residencial de 3,2 kWp passo a passo",
   "fps": 30,
   "width": 1080,
   "height": 1920,
   "palette": {
-    "sky_hex": "#A9CBE8",
-    "horizon_hex": "#DCE8F2",
-    "ground_hex": "#7E9A62",
+    "sky_hex": "#8FBCE6",
+    "horizon_hex": "#E3ECF5",
+    "ground_hex": "#849E67",
     "accent_hex": "#F5B82E",
     "danger_hex": "#E04F3E",
     "ok_hex": "#2AA876",
@@ -21,15 +21,15 @@
     "font_size": 58
   },
   "hook_card": {
-    "line_top": "5.000 LITROS",
-    "line_accent": "DIRETO DO TELHADO",
+    "line_top": "3,2 kWp NO QUINTAL",
+    "line_accent": "420 kWh POR MÊS",
     "exit_sec": 2.4
   },
   "audio": {
     "use_bed": false,
     "target_lufs": -14.0,
     "voice_flow": "narration",
-    "note": "Gerar voz com --flow narration e mixar com build_audio.py --no-bed."
+    "note": "Use --flow narration na voz e o mesmo --viral-preset (ritmo_narracao) nas três etapas, com build_audio.py --no-bed."
   },
   "scene": {
     "seed": 20261231,
@@ -38,54 +38,62 @@
     "exposure": 1.08,
     "fog_near": 28,
     "fog_far": 78,
-    "rain": true
+    "rain": false,
+    "character": {
+      "enabled": true,
+      "pos": [-5.2, 0.0, 4.3],
+      "rot_y": 0.65,
+      "shirt_color": "#2C6E91",
+      "pants_color": "#2E3744",
+      "hat_color": "#F5B82E",
+      "skin_color": "#EAB996"
+    }
   },
   "beats": [
     {
       "id": "b01_hook",
       "kind": "hook",
-      "narration": "Num telhado de 100 metros quadrados, apenas 20 milímetros de chuva despejam 2.000 litros de água de graça no quintal.",
+      "narration": "Uma casa média gasta 420 kilowatts-hora por mês, mas recebe muito mais luz solar do que precisa no próprio terreno.",
       "duration_sec": 8.0,
-      "trigger_word": "2.000",
+      "trigger_word": "420",
       "camera": {
-        "pos": [14.5, 9.5, 16.5],
-        "look_at": [0.0, 2.2, 0.0],
+        "pos": [14.0, 9.0, 16.5],
+        "look_at": [-0.2, 2.0, 0.2],
         "fov": 42,
         "ease": "smooth"
       },
       "parts_add": [
         {
-          "id": "pad",
-          "type": "ground_pad",
-          "pos": [0.0, 0.0, 0.0],
-          "scale": [1.0, 1.0, 1.0],
+          "id": "fundacao",
+          "type": "base",
+          "pos": [0.8, 0.0, 0.5],
+          "params": { "width": 14.4, "depth": 10.6, "height": 0.22 },
           "anim": "none"
         },
         {
-          "id": "house",
+          "id": "casa",
           "type": "house",
-          "pos": [-2.2, 0.0, -0.5],
-          "color": "#EAE2D3",
+          "pos": [-2.2, 0.22, -0.5],
+          "color": "#EFE8DA",
           "accent_color": "#B85C3A",
           "anim": "none"
         },
         {
-          "id": "cloud",
-          "type": "rain_cloud",
-          "pos": [-1.2, 9.8, -0.6],
+          "id": "arvore_sombra",
+          "type": "tree",
+          "pos": [6.4, 0.0, -3.2],
+          "color": "#6B4E37",
+          "accent_color": "#4E8248",
           "anim": "none"
         }
       ],
       "effects": {
-        "rain_intensity": 0.9,
-        "water_level": 0.0,
-        "dirt_level": 0.0,
-        "debris_flow": 0.0
+        "danger_tint": false
       },
       "label": {
-        "text": "ÁGUA DO TELHADO",
-        "metric": "2.000 L / CHUVA",
-        "anchor_part": "house",
+        "text": "CONSUMO MÉDIO",
+        "metric": "420 kWh / MÊS",
+        "anchor_part": "casa",
         "y_ratio": 0.24,
         "tone": "accent"
       },
@@ -93,29 +101,24 @@
       "sfx_gain_db": -16.0
     },
     {
-      "id": "b02_prob_espalha",
+      "id": "b02_prob_rede",
       "kind": "problem",
-      "narration": "Só que sem captação, essa água escorre pela beirada, abre valeta na terra e vai toda embora pro bueiro.",
-      "duration_sec": 7.5,
-      "trigger_word": "valeta",
+      "narration": "Só que sem geração própria, cada aumento de tarifa pesa na conta e qualquer queda na rede apaga a casa inteira.",
+      "duration_sec": 8.0,
+      "trigger_word": "queda",
       "camera": {
-        "pos": [10.0, 4.8, 12.2],
-        "look_at": [-0.5, 1.6, 0.2],
+        "pos": [10.4, 5.2, 13.0],
+        "look_at": [-1.2, 1.8, 0.2],
         "fov": 40,
         "ease": "smooth"
       },
       "effects": {
-        "rain_intensity": 1.0,
-        "water_level": 0.0,
-        "dirt_level": 0.0,
-        "debris_flow": 0.25,
-        "highlight_part": "house",
         "danger_tint": true
       },
       "label": {
-        "text": "SEM CAPTAÇÃO",
-        "metric": "100% DESPERDIÇADO",
-        "anchor_part": "house",
+        "text": "DEPENDÊNCIA TOTAL",
+        "metric": "100% DA REDE",
+        "anchor_part": "casa",
         "y_ratio": 0.26,
         "tone": "problem"
       },
@@ -123,76 +126,67 @@
       "sfx_gain_db": -22.0
     },
     {
-      "id": "b03_sol_calha",
+      "id": "b03_sol_paineis",
       "kind": "solution",
-      "narration": "Então você prende uma calha inclinada em 1 por cento no beiral e leva tudo para um único tubo de descida.",
-      "duration_sec": 8.5,
-      "trigger_word": "calha",
+      "narration": "Então você instala 6 painéis de 540 watts inclinados em 22 graus para capturar sol pleno e gerar corrente contínua.",
+      "duration_sec": 9.5,
+      "trigger_word": "painéis",
       "camera": {
-        "pos": [9.2, 6.2, 10.6],
-        "look_at": [0.8, 2.7, 0.0],
+        "pos": [10.8, 6.2, 10.6],
+        "look_at": [3.5, 1.3, -0.4],
         "fov": 38,
         "ease": "smooth"
       },
       "parts_add": [
         {
-          "id": "gutter",
-          "type": "gutter",
-          "pos": [1.35, 3.05, -0.5],
-          "color": "#5C6873",
-          "metalness": 0.65,
-          "roughness": 0.32,
+          "id": "painel_1",
+          "type": "panel",
+          "pos": [2.7, 0.22, -0.6],
+          "params": { "width": 2.4, "depth": 1.5, "tilt_deg": 22, "stand_height": 1.05, "rows": 4, "cols": 6 },
           "anim": "slide_up",
           "anim_duration_sec": 0.55
         },
         {
-          "id": "downspout",
-          "type": "downspout",
-          "pos": [1.45, 0.0, 2.45],
-          "color": "#6D7984",
-          "metalness": 0.55,
-          "roughness": 0.38,
-          "anim": "grow_y",
+          "id": "painel_2",
+          "type": "panel",
+          "pos": [5.4, 0.22, -0.6],
+          "params": { "width": 2.4, "depth": 1.5, "tilt_deg": 22, "stand_height": 1.05, "rows": 4, "cols": 6 },
+          "anim": "slide_up",
           "anim_duration_sec": 0.55
         }
       ],
       "effects": {
-        "rain_intensity": 0.85,
-        "debris_flow": 0.4,
-        "highlight_part": "gutter"
+        "danger_tint": false
       },
       "label": {
-        "text": "CALHA + DESCIDA",
-        "metric": "INCLINAÇÃO 1%",
-        "anchor_part": "gutter",
+        "text": "ARRANJO SOLAR",
+        "metric": "6 × 540 W · 22°",
+        "anchor_part": "painel_1",
         "y_ratio": 0.24,
         "tone": "solution"
       },
       "sfx_cue": "paper_land",
-      "sfx_gain_db": -17.0
+      "sfx_gain_db": -16.0
     },
     {
-      "id": "b04_prob_sujeira",
+      "id": "b04_prob_cc",
       "kind": "problem",
-      "narration": "Só que os primeiros 100 litros lavam poeira, folha seca e fezes de pássaro acumuladas no telhado.",
-      "duration_sec": 8.0,
-      "trigger_word": "poeira",
+      "narration": "Só que os painéis entregam corrente contínua variável, que não pode ligar direto na geladeira nem nas tomadas de 127 volts.",
+      "duration_sec": 8.5,
+      "trigger_word": "variável",
       "camera": {
-        "pos": [7.5, 4.1, 8.8],
-        "look_at": [1.8, 1.9, 2.4],
-        "fov": 36,
+        "pos": [8.8, 4.4, 9.2],
+        "look_at": [3.6, 1.3, 0.8],
+        "fov": 37,
         "ease": "smooth"
       },
       "effects": {
-        "rain_intensity": 0.9,
-        "debris_flow": 1.0,
-        "highlight_part": "downspout",
         "danger_tint": true
       },
       "label": {
-        "text": "ÁGUA SUJA INICIAL",
-        "metric": "PRIMEIROS 100 L",
-        "anchor_part": "downspout",
+        "text": "CORRENTE CONTÍNUA",
+        "metric": "INCOMPATÍVEL CA",
+        "anchor_part": "painel_1",
         "y_ratio": 0.26,
         "tone": "problem"
       },
@@ -200,235 +194,171 @@
       "sfx_gain_db": -19.0
     },
     {
-      "id": "b05_sol_descarte",
+      "id": "b05_sol_inversor",
       "kind": "solution",
-      "narration": "Então entra o desviador de primeira água: a sujeira cai no tubo vertical, uma boia sobe e fecha o fundo.",
+      "narration": "Então os cabos passam por um conduite protegido até o inversor, que transforma a energia em 127 ou 220 volts estáveis.",
       "duration_sec": 9.5,
-      "trigger_word": "desviador",
+      "trigger_word": "inversor",
       "camera": {
-        "pos": [7.2, 3.8, 8.2],
-        "look_at": [2.2, 1.65, 2.1],
+        "pos": [8.2, 4.2, 8.6],
+        "look_at": [3.2, 1.2, 2.0],
         "fov": 36,
         "ease": "smooth"
       },
       "parts_add": [
         {
-          "id": "debris",
-          "type": "debris_leaves",
-          "pos": [1.7, 3.0, 1.2],
-          "anim": "none"
+          "id": "conduite",
+          "type": "pipe",
+          "pos": [2.7, 0.22, 1.1],
+          "rot": [0.0, 0.0, 0.0],
+          "scale": [0.7, 0.72, 0.7],
+          "color": "#5C6873",
+          "anim": "grow_y",
+          "anim_duration_sec": 0.45
         },
         {
-          "id": "first_flush",
-          "type": "first_flush",
-          "pos": [2.25, 0.0, 2.45],
-          "color": "#385B75",
-          "accent_color": "#F5B82E",
+          "id": "inversor",
+          "type": "box",
+          "pos": [2.7, 0.22, 2.2],
+          "scale": [0.95, 1.25, 0.65],
+          "color": "#264653",
+          "metalness": 0.45,
+          "roughness": 0.34,
           "anim": "scale_pop",
           "anim_duration_sec": 0.5
         }
       ],
       "effects": {
-        "rain_intensity": 0.8,
-        "dirt_level": 0.85,
-        "debris_flow": 0.75,
-        "highlight_part": "first_flush"
+        "danger_tint": false
       },
       "label": {
-        "text": "DESVIADOR",
-        "metric": "BLOQUEIA 100 L",
-        "anchor_part": "first_flush",
-        "y_ratio": 0.25,
+        "text": "INVERSOR",
+        "metric": "127 / 220 V ESTÁVEL",
+        "anchor_part": "inversor",
+        "y_ratio": 0.24,
         "tone": "solution"
       },
       "sfx_cue": "paper_land",
       "sfx_gain_db": -16.0
     },
     {
-      "id": "b06_prob_particulas",
+      "id": "b06_prob_noite",
       "kind": "problem",
-      "narration": "Só que pedacinhos finos e larvas de mosquito ainda podem passar direto se o caminho ficar aberto.",
-      "duration_sec": 7.5,
-      "trigger_word": "larvas",
+      "narration": "Só que quando o sol se põe às 18 horas, a produção cai a zero justo no horário de pico da casa.",
+      "duration_sec": 8.0,
+      "trigger_word": "zero",
       "camera": {
-        "pos": [8.4, 4.4, 7.6],
-        "look_at": [3.0, 2.1, 1.3],
-        "fov": 36,
+        "pos": [9.4, 4.8, 9.8],
+        "look_at": [4.2, 1.2, 2.2],
+        "fov": 38,
         "ease": "smooth"
       },
       "effects": {
-        "rain_intensity": 0.65,
-        "dirt_level": 0.9,
-        "debris_flow": 0.35,
         "danger_tint": true
       },
       "label": {
-        "text": "RISCO DE MOSQUITO",
-        "metric": "TELA NECESSÁRIA",
-        "anchor_part": "first_flush",
-        "y_ratio": 0.24,
+        "text": "SEM SOL À NOITE",
+        "metric": "0 W APÓS 18 h",
+        "anchor_part": "inversor",
+        "y_ratio": 0.25,
         "tone": "problem"
       },
       "sfx_cue": "marker",
       "sfx_gain_db": -20.0
     },
     {
-      "id": "b07_sol_filtro",
+      "id": "b07_sol_bateria",
       "kind": "solution",
-      "narration": "Então você instala um filtro com tela de aço de 1 milímetro, que joga a folha pra fora e só deixa água limpa entrar.",
-      "duration_sec": 9.0,
-      "trigger_word": "filtro",
+      "narration": "Então entra um banco de baterias de lítio de 48 volts e 5 kilowatts-hora para segurar luz e roteador a madrugada inteira.",
+      "duration_sec": 10.0,
+      "trigger_word": "baterias",
       "camera": {
-        "pos": [9.0, 5.1, 8.1],
-        "look_at": [3.5, 2.4, 0.9],
+        "pos": [10.2, 4.6, 9.6],
+        "look_at": [4.5, 1.2, 2.2],
         "fov": 37,
         "ease": "smooth"
       },
       "parts_add": [
         {
-          "id": "filter_box",
-          "type": "filter_box",
-          "pos": [3.35, 2.05, 1.25],
-          "color": "#415262",
-          "accent_color": "#2AA876",
+          "id": "bateria",
+          "type": "cylinder",
+          "pos": [4.9, 0.22, 2.2],
+          "scale": [1.05, 1.15, 1.05],
+          "color": "#2A9D8F",
+          "metalness": 0.25,
+          "roughness": 0.36,
           "anim": "drop",
-          "anim_duration_sec": 0.5
+          "anim_duration_sec": 0.55
         }
       ],
       "effects": {
-        "rain_intensity": 0.7,
-        "dirt_level": 0.95,
-        "debris_flow": 0.2,
-        "highlight_part": "filter_box"
+        "danger_tint": false
       },
       "label": {
-        "text": "FILTRO DE TELA",
-        "metric": "MALHA 1 mm",
-        "anchor_part": "filter_box",
-        "y_ratio": 0.23,
-        "tone": "solution"
-      },
-      "sfx_cue": "paper_land",
-      "sfx_gain_db": -16.0
-    },
-    {
-      "id": "b08_sol_cisterna",
-      "kind": "solution",
-      "narration": "Agora essa água cai numa cisterna fechada de 5.000 litros, longe do sol para impedir algas e com extravasor na parte de cima.",
-      "duration_sec": 10.0,
-      "trigger_word": "cisterna",
-      "camera": {
-        "pos": [12.5, 6.2, 11.2],
-        "look_at": [4.2, 1.9, -0.4],
-        "fov": 40,
-        "ease": "smooth"
-      },
-      "parts_add": [
-        {
-          "id": "tank",
-          "type": "tank",
-          "pos": [4.65, 0.0, -0.35],
-          "color": "#2E7499",
-          "accent_color": "#2AA876",
-          "anim": "grow_y",
-          "anim_duration_sec": 0.65
-        },
-        {
-          "id": "overflow",
-          "type": "overflow_pipe",
-          "pos": [6.35, 0.0, -0.35],
-          "color": "#5C6873",
-          "anim": "slide_up",
-          "anim_duration_sec": 0.5
-        }
-      ],
-      "effects": {
-        "rain_intensity": 0.75,
-        "water_level": 0.78,
-        "dirt_level": 0.95,
-        "debris_flow": 0.1,
-        "highlight_part": "tank"
-      },
-      "label": {
-        "text": "CISTERNA FECHADA",
-        "metric": "5.000 LITROS",
-        "anchor_part": "tank",
+        "text": "BANCO DE BATERIAS",
+        "metric": "48 V · 5 kWh",
+        "anchor_part": "bateria",
         "y_ratio": 0.24,
-        "tone": "accent"
+        "tone": "solution"
       },
       "sfx_cue": "sub_hit",
       "sfx_gain_db": -16.0
     },
     {
-      "id": "b09_prob_pressao",
+      "id": "b08_prob_manutencao",
       "kind": "problem",
-      "narration": "Só que sem pressão, a mangueira mal sai da torneira e não alcança o fundo da horta.",
-      "duration_sec": 7.5,
-      "trigger_word": "pressão",
+      "narration": "Só que poeira seca sobre o vidro derruba até 15 por cento da geração se você não tiver um ponto de lavagem perto.",
+      "duration_sec": 8.5,
+      "trigger_word": "poeira",
       "camera": {
-        "pos": [12.8, 4.3, 9.8],
-        "look_at": [5.4, 1.1, 2.5],
-        "fov": 38,
+        "pos": [11.6, 4.8, 10.4],
+        "look_at": [3.8, 1.3, 1.6],
+        "fov": 39,
         "ease": "smooth"
       },
       "effects": {
-        "rain_intensity": 0.25,
-        "water_level": 0.85,
-        "dirt_level": 0.95,
         "danger_tint": true
       },
       "label": {
-        "text": "SEM PRESSÃO",
-        "metric": "ALCANCE CURTO",
-        "anchor_part": "tank",
-        "y_ratio": 0.26,
+        "text": "PERDA POR POEIRA",
+        "metric": "-15% DE GERAÇÃO",
+        "anchor_part": "painel_2",
+        "y_ratio": 0.25,
         "tone": "problem"
       },
       "sfx_cue": "whoosh",
       "sfx_gain_db": -22.0
     },
     {
-      "id": "b10_sol_bomba_payoff",
+      "id": "b09_payoff",
       "kind": "payoff",
-      "narration": "Então você fecha o circuito com uma bomba compacta e gotejamento. Em poucas chuvas, o sistema de 1.800 reais se paga regando o jardim e lavando o quintal o ano inteiro.",
-      "duration_sec": 12.5,
-      "trigger_word": "bomba",
+      "narration": "Então basta um ponto de água para limpeza rápida. No conjunto completo, 3,2 kilowatts-pico entregam 420 kilowatts-hora por mês com vida útil acima de 25 anos.",
+      "duration_sec": 12.0,
+      "trigger_word": "420",
       "camera": {
-        "pos": [16.0, 9.8, 17.5],
-        "look_at": [2.2, 1.8, 1.0],
+        "pos": [15.5, 9.2, 17.5],
+        "look_at": [1.4, 1.6, 0.8],
         "fov": 42,
         "ease": "smooth"
       },
       "parts_add": [
         {
-          "id": "pump",
-          "type": "pump",
-          "pos": [4.95, 0.0, 2.2],
-          "color": "#394856",
-          "accent_color": "#E04F3E",
+          "id": "ponto_agua",
+          "type": "tap",
+          "pos": [6.3, 0.22, 1.8],
+          "color": "#6B7785",
+          "accent_color": "#2AA876",
           "anim": "scale_pop",
           "anim_duration_sec": 0.45
-        },
-        {
-          "id": "drip",
-          "type": "drip_network",
-          "pos": [2.5, 0.0, 5.2],
-          "color": "#6E4C32",
-          "accent_color": "#2AA876",
-          "anim": "slide_up",
-          "anim_duration_sec": 0.65
         }
       ],
       "effects": {
-        "rain_intensity": 0.0,
-        "water_level": 0.92,
-        "dirt_level": 0.95,
-        "debris_flow": 0.0
+        "danger_tint": false
       },
       "label": {
         "text": "SISTEMA COMPLETO",
-        "metric": "R$ 1.800 · 5.000 L",
-        "anchor_part": "drip",
+        "metric": "3,2 kWp · 420 kWh/MÊS",
+        "anchor_part": "painel_1",
         "y_ratio": 0.22,
         "tone": "solution"
       },
@@ -436,5 +366,5 @@
       "sfx_gain_db": -15.0
     }
   ],
-  "cta_question": "Você instalaria esse sistema de captação na sua casa ou prefere começar por uma bombona de 200 litros?"
+  "cta_question": "Você priorizaria mais painéis no telhado ou começaria com um banco de baterias de 5 kWh?"
 }
