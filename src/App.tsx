@@ -19,10 +19,10 @@ import {
 import { useState } from 'react';
 
 const STATS = [
-  { value: '29', label: 'Scripts Python' },
-  { value: '13', label: 'Skills (SKILL.md)' },
-  { value: '7', label: 'Estilos · 11 Schemas' },
-  { value: '92', label: 'Testes (16 FFmpeg reais)' },
+  { value: '30', label: 'Scripts Python' },
+  { value: '14', label: 'Skills (SKILL.md)' },
+  { value: '7', label: 'Estilos · 12 Schemas' },
+  { value: '124', label: 'Testes automatizados' },
 ];
 
 const MODULES = [
@@ -34,14 +34,14 @@ const MODULES = [
   },
   {
     code: 'B',
-    title: 'Fábrica Viral Original',
-    desc: 'Template documental completo, catálogo de 7 estilos, render --png lossless com marcador <!-- VF_CONFIG -->, NASA/Wikimedia automáticos (Smithsonian/IA só em guia manual) e recorte local.',
-    files: 'fetch_media.py · fetch_broll.py · remove_bg.py · render_map_short.py',
+    title: 'Fábrica Viral & Construção 3D',
+    desc: 'Template documental, catálogo de 7 estilos, render MapLibre --png lossless, módulo aditivo build3d (Three.js r188 offline, personagem reativo, interceptação de rota e --chromium-path), NASA/Wikimedia e recorte local.',
+    files: 'fetch_media.py · fetch_broll.py · remove_bg.py · render_map_short.py · build3d_guard.py · render_build3d.py',
   },
   {
     code: 'C',
     title: 'Minidramas, Comic 2D e Podcast',
-    desc: 'Orquestrador de minidrama (prompts → ingestão → lip-sync local opcional → montagem BT.709/tv), cena encadeada sem fade, capa Bangers/Anton, animação 2.5D sem -shortest e karaokê .ass de 2 linhas.',
+    desc: 'Orquestrador de minidrama (prompts → ingestão → lip-sync local opcional → montagem BT.709/tv), cena encadeada sem fade, capa Bangers/Anton, animação 2.5D sem -shortest, presets virais e karaokê .ass de 2 linhas.',
     files: 'minidrama_pipeline.py · extract_last_frame.py · build_comic_cover.py · render_comic_reel.py · podcast_cutter.py · ass_captions.py',
   },
   {
@@ -58,19 +58,39 @@ const MODULES = [
   },
   {
     code: 'F',
-    title: 'Setup, Loudnorm 2x e QA Global',
-    desc: 'Auto-load de .env, loudnorm 2 passadas em áudio curto (pad antes / corte depois), Portão 5 bloqueando exit code 1 (--force p/ rascunho) e smoke tests reais com FFmpeg.',
-    files: 'common.py · run_pipeline.py · qa_check.py · contact_sheet.py · waveform_plot.py',
+    title: 'Voz, Loudnorm 2x e QA Global',
+    desc: 'Voz edge-tts ou adapter Muse (--engine muse / auto encadeado muse→edge→piper/espeak), prosódia 3.1, loudnorm 2x, guards pré-render, manifesto .render.json anti-legenda-dupla e Portão 5 com exit code 1.',
+    files: 'generate_voice.py · audio_rhythm.py · viral_preset.py · storyboard_guard.py · common.py · qa_check.py · contact_sheet.py',
   },
 ];
 
-type ChangeVersion = 'all' | 'v3.0' | 'v2.9' | 'v2.8' | 'v2.7' | 'v2.6' | 'v2.5' | 'v2.4' | 'v2.3' | 'v2.2' | 'v2.1';
+type ChangeVersion = 'all' | 'v3.2' | 'v3.1' | 'v3.0' | 'v2.9' | 'v2.8' | 'v2.7' | 'v2.6' | 'v2.5' | 'v2.4' | 'v2.3' | 'v2.2' | 'v2.1';
 
 const RECENT_CHANGES: Array<{
   version: Exclude<ChangeVersion, 'all'>;
   scope: string;
   summary: string;
 }> = [
+  {
+    version: 'v3.2',
+    scope: 'generate_voice.py · common.py · requirements-optional.txt',
+    summary: 'Adapter de voz Muse (--engine muse e auto encadeado muse→edge→piper/espeak): valida par completo, SHA-256, text_script_hash do roteiro canônico e WPM contra text_spoken; equivalência numérica/unidades pt-BR (550 ↔ quinhentos e cinquenta; 2 ,2 kW hora ↔ 2,2 kWh), colapso via SequenceMatcher, proveniência voice_engine/voice_id no .render.json e pin av>=11,<13 para faster-whisper.',
+  },
+  {
+    version: 'v3.2',
+    scope: 'test_muse_voice.py',
+    summary: '16 novos testes cobrindo conflito --audio-in × --engine muse, par incompleto, hash/roteiro divergentes, terceiro estado sem faster-whisper, equivalência pt-BR da amostra 11, proteção de "é"/"a", PyAV metadata_errors e proveniência no manifesto (com FFmpeg real).',
+  },
+  {
+    version: 'v3.1',
+    scope: 'render_build3d.py · build3d_guard.py · scene_build3d_base.html',
+    summary: 'Módulo aditivo Construção 3D acumulativa (Three.js r188 offline em assets/vendor/three/): primitivas genéricas + personagem reativo, guard anti-erro (payoff_has_number, every_part_labeled, trigger_words_present), default ritmo_narracao alinhado à skill, --chromium-path / env vars e interceptação de rota Playwright (page.route).',
+  },
+  {
+    version: 'v3.1',
+    scope: 'build3d_storyboard.schema.json · construtor-3d · test_build3d.py',
+    summary: 'Novo schema Draft 2020-12, skill construtor-3d, template original energia_solar_3d_01 (build3d_exemplo.json, 82s), docs/BUILD3D.md e 16 testes stdlib dedicados.',
+  },
   {
     version: 'v3.0',
     scope: 'storyboard_guard.py · qa_check.py · contact_sheet.py',
@@ -255,8 +275,20 @@ const SNIPPETS = {
     label: 'Testes & QA',
     code: `cd video-forge-ai
 python3 -m unittest discover -s tests -v
-# Inclui 14 smoke tests reais com FFmpeg (capa --bg, comic, assemble, podcast, .ass, áudio curto, minidrama, retencao_dinamica e ritmo_narracao)
-# Resultado atual: 92 testes (87 aprovados, 4 pulados sem Pillow/NumPy e 1 golden git 061483e sem .git no container)`,
+# Suíte atual: 124 testes (test_pipeline: 82 · test_minidrama_pipeline: 10 · test_build3d: 16 · test_muse_voice: 16)
+# Requer Pillow/NumPy para 4 testes de áudio/imagem e .git para 1 teste golden (061483e)`,
+  },
+  build3d: {
+    label: 'Build3D + Voz Muse',
+    code: `cd video-forge-ai
+# 1) Voz Muse (ou --engine auto: muse válido → edge → piper/espeak; requer faster-whisper + av>=11,<13)
+python scripts/generate_voice.py --script roteiro.md --out work/ep/audio --engine auto --viral-preset ritmo_narracao
+
+# 2) Guard pré-render build3d (valida schema, peças, rótulos, payoff numérico e trigger_word)
+python scripts/build3d_guard.py templates/build3d_exemplo.json --template templates/scene_build3d_base.html --words work/ep/audio/palavras.json
+
+# 3) Render 3D offline via interceptação de rota Playwright (--chromium-path opcional)
+python scripts/render_build3d.py templates/build3d_exemplo.json --words work/ep/audio/palavras.json --audio work/ep/audio/mix_final.wav --out out/ep_3d.mp4`,
   },
   comic: {
     label: 'Comic 2D + Podcast',
@@ -275,7 +307,7 @@ python scripts/podcast_cutter.py cut raw/podcast.mp4 --edl work/edl.json --out o
     label: 'Git / Publicação',
     code: `git status
 git add .
-git commit -m "feat: release video-forge-ai v2.5.0 (adaptadores completos, .ass 2 linhas e alinhamento docs)"
+git commit -m "feat: release video-forge-ai v3.2.0 (build3d acumulativo, voz Muse + equivalência pt-BR e pin PyAV)"
 git push origin main
 
 # Observação: public/assets/aistudio/ já está no .gitignore
@@ -311,7 +343,7 @@ export default function App() {
         <header className="border-b-2 border-[#29292B] pb-8">
           <div className="flex flex-wrap items-center gap-3 text-xs font-mono uppercase tracking-[0.16em] text-[#29292B]/70">
             <span className="inline-flex items-center gap-1.5 border border-[#29292B] bg-[#E5D64B] px-2.5 py-1 font-bold text-[#29292B]">
-              <Sparkles className="h-3.5 w-3.5" /> v3.0.0 · MIT
+              <Sparkles className="h-3.5 w-3.5" /> v3.2.0 · MIT
             </span>
             <span className="inline-flex items-center gap-1.5">
               <FolderGit2 className="h-3.5 w-3.5" /> /video-forge-ai
@@ -328,10 +360,11 @@ export default function App() {
           </h1>
           <p className="mt-3 max-w-3xl text-base leading-relaxed text-[#29292B]/80">
             Pipeline modular em <strong>Python + FFmpeg</strong> para vídeos curtos virais (9:16),
-            storytelling <strong>Comic 2D</strong>, minidramas realistas, cortes de podcast e vídeos
-            longos widescreen (16:9). Compatível com Claude Code / Codex e Gemini / Antigravity,
-            com fontes SIL OFL empacotadas, QA automático em todos os renderizadores e{' '}
-            <strong>README.md da raiz</strong> enxugado para apontar ao guia interno como fonte única.
+            <strong>Construção 3D acumulativa</strong> (Three.js offline), storytelling{' '}
+            <strong>Comic 2D</strong>, minidramas realistas, cortes de podcast e vídeos longos
+            widescreen (16:9). Compatível com <code>edge-tts</code> e voz <strong>Muse</strong>{' '}
+            (<code>--engine muse</code> / <code>auto</code>), fontes SIL OFL empacotadas,
+            manifesto anti-legenda-dupla e portão de QA visual automático.
           </p>
 
           <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -383,7 +416,7 @@ export default function App() {
               Correções e melhorias recentes
             </h2>
             <div className="flex flex-wrap gap-1.5 font-mono text-xs">
-              {(['all', 'v3.0', 'v2.9', 'v2.8', 'v2.7', 'v2.6', 'v2.5', 'v2.4', 'v2.3', 'v2.2', 'v2.1'] as const).map((ver) => (
+              {(['all', 'v3.2', 'v3.1', 'v3.0', 'v2.9', 'v2.8', 'v2.7', 'v2.6', 'v2.5', 'v2.4', 'v2.3', 'v2.2', 'v2.1'] as const).map((ver) => (
                 <button
                   key={ver}
                   type="button"

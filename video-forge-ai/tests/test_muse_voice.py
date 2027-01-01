@@ -346,7 +346,9 @@ class MuseVoiceAdapterTests(unittest.TestCase):
                                             rc = generate_voice.main()
                     self.assertEqual(rc, 1)
                     edge_mock.assert_not_called()
-                    self.assertIn("faster-whisper", stderr.getvalue())
+                    err_out = stderr.getvalue()
+                    self.assertIn("faster-whisper", err_out)
+                    self.assertIn("av>=11,<13", err_out)
 
     def test_muse_bad_alignment_confidence_coverage_and_drift_fail_naming_causes(self) -> None:
         spoken = "painel solar gera energia limpa hoje"
@@ -528,6 +530,30 @@ class MuseVoiceAdapterTests(unittest.TestCase):
                     generate_voice.transcribe_words_whisper_strict(wav, model_name="base")
         self.assertIn("av>=11,<13", str(ctx.exception))
         self.assertIn("metadata_errors", str(ctx.exception))
+
+        # Default do engine muse (sem model_name nem WHISPER_MODEL) deve ser "small"
+        seen_models: list[str] = []
+
+        class RecordingModel:
+            def __init__(self, name, *args, **kwargs) -> None:
+                seen_models.append(name)
+
+            def transcribe(self, *args, **kwargs):
+                w = types.SimpleNamespace(word="Olá", start=0.0, end=0.4, probability=0.95)
+                seg = types.SimpleNamespace(words=[w])
+                return [seg], None
+
+        rec_mod = types.SimpleNamespace(WhisperModel=RecordingModel)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            wav = Path(tmpdir) / "b.wav"
+            wav.write_bytes(b"RIFF")
+            env_without = {k: v for k, v in __import__("os").environ.items() if k != "WHISPER_MODEL"}
+            with mock.patch.dict("os.environ", env_without, clear=True):
+                with mock.patch.dict(sys.modules, {"faster_whisper": rec_mod}):
+                    words, used_model = generate_voice.transcribe_words_whisper_strict(wav)
+        self.assertEqual(used_model, "small")
+        self.assertEqual(seen_models, ["small"])
+        self.assertEqual(words[0]["text"], "Olá")
 
     def test_muse_end_to_end_real_ffmpeg_and_manifest_provenance(self) -> None:
         ffmpeg = common.find_ffmpeg()

@@ -710,14 +710,14 @@ def transcribe_words_whisper_strict(
     model_name: str | None = None,
 ) -> tuple[list[dict[str, float | str]], str]:
     """Alinha palavras via `faster-whisper` obrigatório (sem fallback linear)."""
-    eff_model = (model_name or os.environ.get("WHISPER_MODEL") or "base").strip() or "base"
+    eff_model = (model_name or os.environ.get("WHISPER_MODEL") or "small").strip() or "small"
     try:
         from faster_whisper import WhisperModel  # type: ignore
     except ImportError as exc:
         raise RuntimeError(
             "Dependência opcional 'faster-whisper' não está instalada; o caminho Muse exige "
             "alinhamento real (não cai para estimativa linear). Instale com "
-            "'pip install faster-whisper' ou rode explicitamente com --engine edge."
+            "'pip install \"faster-whisper>=1.1.0\" \"av>=11,<13\"' ou rode explicitamente com --engine edge."
         ) from exc
     model = WhisperModel(eff_model, device="cpu", compute_type="int8")
     try:
@@ -1228,7 +1228,7 @@ def main() -> int:
     parser.add_argument("--muse-voice-id", default=None, help="voice_id esperado para guarda de consistência (ou VF_MUSE_VOICE_ID).")
     parser.add_argument("--project-config", default=None, help="JSON de projeto/storyboard opcional com voice.muse_voice_id.")
     parser.add_argument("--strict-voice", action="store_true", help="Transforma divergência de voice_id Muse em erro em vez de aviso.")
-    parser.add_argument("--whisper-model", default=None, help="Modelo faster-whisper (sobrescreve WHISPER_MODEL; padrão: base).")
+    parser.add_argument("--whisper-model", default=None, help="Modelo faster-whisper (sobrescreve WHISPER_MODEL; padrão no engine muse: small).")
     parser.add_argument("--min-whisper-prob", type=float, default=0.70, help="Confiança média mínima do faster-whisper (padrão: 0.70).")
     parser.add_argument("--min-coverage", type=float, default=0.90, help="Cobertura mínima contra text_spoken no engine muse (padrão: 0.90).")
     parser.add_argument("--muse-min-wpm", type=float, default=120.0, help="Taxa mínima aceita (WPM contra text_spoken) no engine muse.")

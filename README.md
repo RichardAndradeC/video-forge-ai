@@ -1,6 +1,6 @@
 # video-forge-ai
 
-Pipeline modular e multiplataforma (**100% Python + FFmpeg no núcleo, sem APIs pagas obrigatórias**) para produção de **vídeos curtos virais (9:16)**, **storytelling / comic 2D**, **minidramas realistas**, **cortes de podcast** e **vídeos longos widescreen (16:9)**.
+Pipeline modular e multiplataforma (**100% Python + FFmpeg no núcleo, sem APIs pagas obrigatórias**) para produção de **vídeos curtos virais (9:16)**, **construção 3D acumulativa**, **storytelling / comic 2D**, **minidramas realistas**, **cortes de podcast** e **vídeos longos widescreen (16:9)**.
 
 ## Estrutura do Repositório
 

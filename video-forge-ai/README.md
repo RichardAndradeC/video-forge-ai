@@ -29,6 +29,8 @@ Pipeline modular e multiplataforma para produção de **vídeos curtos virais (9
 | **yt-dlp[default]** | Sim | Mantém `yt-dlp-ejs` para YouTube; atualize com frequência |
 | **Deno** | Sim (YouTube) | Runtime JS/EJS padrão do `yt-dlp` (`>= 2.3.0`) |
 | **curl_cffi** | Opcional | Habilita `--impersonate` para plataformas com bloqueio TLS/JA3 |
+| **faster-whisper + PyAV** | Opcional | Alinhamento real para `--engine muse` / `--audio-in` (`av>=11,<13` em `requirements-optional.txt`; PyAV 19+ quebra `faster-whisper<=1.2.1`) |
+| **Playwright / Chromium** | Opcional | Renders HTML/WebGL (`render_map_short.py` e `render_build3d.py`, que aceita `--chromium-path` ou `VF_CHROMIUM_PATH`) |
 | **Git Bash** | Windows | Recomendado no Windows para executar scripts `.sh` e plugin |
 
 ---
@@ -196,12 +198,47 @@ python scripts/render_comic_reel.py templates/comic_story_exemplo.json \
   --audio work/comic_audio.wav --out out/comic_reel.mp4 --cover-out out/capa_final.png
 ```
 
+### 8. Construção 3D Acumulativa (`build3d` — Three.js offline, v3.1)
+```bash
+# 1) Validar storyboard antes do render (zero custo: schema, peças, rótulos, payoff numérico, triggers)
+python scripts/build3d_guard.py templates/build3d_exemplo.json \
+  --template templates/scene_build3d_base.html --words work/ep/audio/palavras.json
+
+# 2) Preview de quadros por beat + verificação de colisão de rótulo × legenda
+python scripts/render_build3d.py templates/build3d_exemplo.json \
+  --words work/ep/audio/palavras.json --preview --out work/ep/preview_frames
+
+# 3) Render MP4 (default --viral-preset ritmo_narracao, interceptação de rota Playwright e --chromium-path opcional)
+python scripts/render_build3d.py templates/build3d_exemplo.json \
+  --words work/ep/audio/palavras.json --audio work/ep/audio/mix_final.wav --out out/ep_3d.mp4
+```
+Detalhes do formato em [`docs/BUILD3D.md`](docs/BUILD3D.md).
+
+### 9. Voz Muse (`--engine muse` / `auto`), Presets Virais e Portão de QA Visual (v2.8–v3.2)
+```bash
+# Voz Muse pré-gerada (narracao_muse.mp3 + narracao_muse.json) com alinhamento faster-whisper obrigatório:
+#   auto = muse válido → edge → piper/espeak (sem par Muse mantém fallback=false no edge)
+#   par incompleto, hash/roteiro divergente ou faster-whisper ausente falham explicitamente
+python scripts/generate_voice.py \
+  --script roteiro.md --out work/ep/audio --engine auto \
+  --viral-preset ritmo_narracao
+
+# Equivalência numérica e de unidades pt-BR (ex.: "550" ↔ "quinhentos e cinquenta", "2 ,2 kW hora" ↔ "2,2 kWh")
+# é aplicada automaticamente na cobertura e no colapso da legenda. Para instalar o alinhador:
+pip install "faster-whisper>=1.1.0" "av>=11,<13"
+
+# Guard pré-render comic + QA visual com folha de quadros e contrato .render.json (anti-legenda-dupla)
+python scripts/storyboard_guard.py templates/comic_story_exemplo.json --viral-preset ritmo_narracao --strict
+python scripts/qa_check.py out/video.mp4 --expect-captions-burned --strict
+```
+O `common.write_render_manifest()` grava `<video>.render.json` com `captions_burned`, `voice_engine` e `voice_id` (lidos de `palavras.json` quando informado); `ass_captions.py` bloqueia re-queima de legenda sem `--force`.
+
 ---
 
 ## Como usar como Plugin (Claude Code / Codex)
 
 - O repositório inclui `.claude-plugin/marketplace.json` e `plugins/video-forge-ai/.claude-plugin/plugin.json` com wrappers em `plugins/video-forge-ai/bin/` (bash + `.cmd`).
-- As 13 skills seguem o padrão aberto `SKILL.md` em `skills/`, e a orquestração dos subagentes (incluindo o roteador por tipo de vídeo) está documentada em [`AGENTS.md`](AGENTS.md).
+- As **14 skills** seguem o padrão aberto `SKILL.md` em `skills/` (incluindo `construtor-3d`), e a orquestração dos subagentes (incluindo o roteador por tipo de vídeo) está documentada em [`AGENTS.md`](AGENTS.md).
 
 ## Estrutura e Documentação
 
@@ -214,9 +251,11 @@ python scripts/render_comic_reel.py templates/comic_story_exemplo.json \
 - [`docs/WINDOWS.md`](docs/WINDOWS.md) — Guia específico para Windows (Git Bash e PowerShell)
 - [`docs/SOCIAL_APIS.md`](docs/SOCIAL_APIS.md) — Requisitos reais de OAuth/auditoria (YouTube, TikTok, Instagram)
 - [`docs/MINIDRAMA.md`](docs/MINIDRAMA.md) — Guia de novelinhas realistas e Scene Chaining
+- [`docs/BUILD3D.md`](docs/BUILD3D.md) — Módulo Construção 3D acumulativa (Three.js offline + Playwright)
 - [`docs/WIDESCREEN.md`](docs/WIDESCREEN.md) — Produção 16:9 longa, padronização e reframe 9:16
 
 ## Testes
+Suíte atual: **124 testes** (`test_pipeline.py`: 82 · `test_minidrama_pipeline.py`: 10 · `test_build3d.py`: 16 · `test_muse_voice.py`: 16).
 ```bash
 python3 -m unittest discover -s tests -v
 # ou, se tiver pytest instalado:
