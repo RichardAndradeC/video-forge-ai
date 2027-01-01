@@ -68,8 +68,8 @@
       "properties": {
         "use_bed": { "type": "boolean" },
         "target_lufs": { "type": "number", "minimum": -24.0, "maximum": -9.0 },
-        "voice_flow": { "type": "string", "const": "narration" },
-        "note": { "type": "string" }
+        "voice_flow": { "type": "string", "const": "narration", "deprecated": true, "description": "Metadado documental mantido por compatibilidade." },
+        "note": { "type": "string", "deprecated": true, "description": "Metadado documental mantido por compatibilidade." }
       }
     },
     "scene": {
@@ -79,7 +79,9 @@
         "seed": { "type": "integer" },
         "environment": {
           "type": "string",
-          "enum": ["outdoor_yard", "urban_lot", "desert_flat", "coastal_ridge"]
+          "enum": ["outdoor_yard", "urban_lot", "desert_flat", "coastal_ridge"],
+          "deprecated": true,
+          "description": "Metadado descritivo mantido por compatibilidade."
         },
         "ground_size": { "type": "number", "minimum": 20, "maximum": 240 },
         "exposure": { "type": "number", "minimum": 0.4, "maximum": 2.2 },
@@ -97,6 +99,7 @@
               "items": { "type": "number" }
             },
             "rot_y": { "type": "number" },
+            "scale": { "type": "number", "minimum": 0.2, "maximum": 4.0 },
             "shirt_color": { "type": "string" },
             "pants_color": { "type": "string" },
             "hat_color": { "type": "string" },
@@ -138,7 +141,37 @@
                 "items": { "type": "number" }
               },
               "fov": { "type": "number", "minimum": 20, "maximum": 75 },
-              "ease": { "type": "string", "enum": ["smooth", "linear", "snap"] }
+              "ease": {
+                "type": "string",
+                "enum": ["smooth", "linear", "snap", "ease_in", "ease_out", "ease_in_out", "back_out", "bounce_soft"]
+              },
+              "drift_amp": { "type": "number", "minimum": 0.0, "maximum": 2.0 },
+              "transition_sec": { "type": "number", "minimum": 0.0, "maximum": 5.0 },
+              "transition_offset_sec": { "type": "number", "minimum": 0.0, "maximum": 10.0 },
+              "move": {
+                "type": "object",
+                "properties": {
+                  "to_pos": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                  "to_look_at": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                  "to_fov": { "type": "number", "minimum": 20, "maximum": 75 },
+                  "delay_sec": { "type": "number", "minimum": 0.0, "maximum": 35.0 },
+                  "duration_sec": { "type": "number", "minimum": 0.1, "maximum": 40.0 },
+                  "ease": {
+                    "type": "string",
+                    "enum": ["smooth", "linear", "snap", "ease_in", "ease_out", "ease_in_out", "back_out", "bounce_soft"]
+                  },
+                  "arc_height": { "type": "number", "minimum": 0.0, "maximum": 20.0 }
+                }
+              },
+              "shake": {
+                "type": "object",
+                "properties": {
+                  "amplitude": { "type": "number", "minimum": 0.0, "maximum": 0.8 },
+                  "frequency": { "type": "number", "minimum": 1.0, "maximum": 40.0 },
+                  "delay_sec": { "type": "number", "minimum": 0.0, "maximum": 35.0 },
+                  "duration_sec": { "type": "number", "minimum": 0.05, "maximum": 5.0 }
+                }
+              }
             }
           },
           "parts_add": {
@@ -175,7 +208,8 @@
                     "rain_cloud",
                     "debris_leaves",
                     "image_plane",
-                    "pipe_run"
+                    "pipe_run",
+                    "particles"
                   ]
                 },
                 "pos": {
@@ -214,6 +248,59 @@
             "type": "array",
             "items": { "type": "string" }
           },
+          "motions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["part_id", "duration_sec", "keyframes"],
+              "properties": {
+                "part_id": { "type": "string" },
+                "delay_sec": { "type": "number", "minimum": 0.0, "maximum": 35.0 },
+                "duration_sec": { "type": "number", "minimum": 0.1, "maximum": 40.0 },
+                "loop": { "type": "string", "enum": ["none", "loop", "pingpong"] },
+                "ease": {
+                  "type": "string",
+                  "enum": ["smooth", "linear", "snap", "ease_in", "ease_out", "ease_in_out", "back_out", "bounce_soft"]
+                },
+                "keyframes": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 24,
+                  "items": {
+                    "type": "object",
+                    "required": ["at"],
+                    "properties": {
+                      "at": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                      "pos_offset": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                      "rot_deg": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                      "rot_y_deg": { "type": "number" },
+                      "scale": {},
+                      "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "character": {
+            "type": "object",
+            "properties": {
+              "gesture": {
+                "type": "string",
+                "enum": ["wave", "point", "think", "worried", "celebrate", "scared", "carry", "push", "inspect", "idle"]
+              },
+              "target_part": { "type": ["string", "null"] },
+              "pos": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+              "rot_y": { "type": "number" },
+              "move_duration_sec": { "type": "number", "minimum": 0.1, "maximum": 40.0 },
+              "move_ease": {
+                "type": "string",
+                "enum": ["smooth", "linear", "snap", "ease_in", "ease_out", "ease_in_out", "back_out", "bounce_soft"]
+              },
+              "delay_sec": { "type": "number", "minimum": 0.0, "maximum": 35.0 },
+              "at": { "type": "string", "enum": ["beat_start", "trigger"] }
+            }
+          },
           "effects": {
             "type": "object",
             "properties": {
@@ -222,6 +309,7 @@
               "dirt_level": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
               "debris_flow": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
               "highlight_part": { "type": "string" },
+              "highlight_style": { "type": "string", "enum": ["pulse", "glow", "ring", "dim_others"] },
               "danger_tint": { "type": "boolean" }
             }
           },
@@ -242,7 +330,21 @@
               "tone": {
                 "type": "string",
                 "enum": ["neutral", "problem", "solution", "accent"]
-              }
+              },
+              "enter": { "type": "string", "enum": ["fade", "pop", "slide", "stamp"] },
+              "at_trigger": { "type": "boolean" },
+              "count_from": { "type": "number" },
+              "count_to": { "type": "number" },
+              "count_decimals": { "type": "integer", "minimum": 0, "maximum": 4 },
+              "count_prefix": { "type": "string", "maxLength": 12 },
+              "count_suffix": { "type": "string", "maxLength": 16 }
+            }
+          },
+          "transition": {
+            "type": "object",
+            "properties": {
+              "type": { "type": "string", "enum": ["none", "punch_in", "whip", "dip"] },
+              "duration_sec": { "type": "number", "minimum": 0.1, "maximum": 1.5 }
             }
           },
           "sfx_cue": {
@@ -259,10 +361,40 @@
               "horn_distant"
             ]
           },
-          "sfx_gain_db": { "type": "number", "minimum": -40.0, "maximum": -3.0 }
+          "sfx_gain_db": { "type": "number", "minimum": -40.0, "maximum": -3.0 },
+          "sfx_events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["cue"],
+              "properties": {
+                "cue": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "click",
+                    "paper_land",
+                    "whoosh",
+                    "whoosh_long",
+                    "sub_hit",
+                    "marker",
+                    "chalk",
+                    "horn_distant"
+                  ]
+                },
+                "at": { "type": "string" },
+                "offset_sec": { "type": "number", "minimum": -5.0, "maximum": 35.0 },
+                "gain_db": { "type": "number", "minimum": -40.0, "maximum": -3.0 }
+              }
+            }
+          }
         }
       }
     },
-    "cta_question": { "type": "string" }
+    "cta_question": {
+      "type": "string",
+      "deprecated": true,
+      "description": "Metadado editorial de publicação mantido por compatibilidade."
+    }
   }
 }

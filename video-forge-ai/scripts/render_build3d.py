@@ -38,7 +38,12 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from ass_captions import build_ass_karaoke
-from build3d_guard import VALID_SFX_CUES, check_build3d_storyboard, collect_storyboard_assets
+from build3d_guard import (
+    VALID_SFX_CUES,
+    check_build3d_storyboard,
+    collect_storyboard_assets,
+    compute_rhythm_report,
+)
 from common import (
     FONTS_DIR,
     REPO_ROOT,
@@ -81,7 +86,7 @@ MIME_TYPES: dict[str, str] = {
 
 
 def resolve_preview_timestamp(beat: dict[str, Any], tl: dict[str, Any]) -> float:
-    """Calcula instante de preview após entrada + delay + animação das peças do beat."""
+    """Calcula instante de preview assentado após entrada + delay + animação das peças do beat."""
     start_s = float(tl.get("start_sec", 0.0))
     end_s = float(tl.get("end_sec", start_s + 1.0))
     trig_s = float(tl.get("trigger_time_sec", start_s))
@@ -98,6 +103,40 @@ def resolve_preview_timestamp(beat: dict[str, Any], tl: dict[str, Any]) -> float
         max_settle = max(max_settle, settle)
     ts = trig_s + max_settle
     return round(max(start_s, min(ts, end_s - 0.1)), 2)
+
+
+def resolve_preview_timestamps(
+    beat: dict[str, Any],
+    tl: dict[str, Any],
+    frames_per_beat: int = 1,
+) -> list[tuple[str, float]]:
+    """Retorna `[(slot, t_sec), ...]` para 1 frame (settled) ou 3 frames (start/mid/end)."""
+    if int(frames_per_beat) <= 1:
+        return [("settled", resolve_preview_timestamp(beat, tl))]
+    start_s = float(tl.get("start_sec", 0.0))
+    end_s = float(tl.get("end_sec", start_s + 1.0))
+    hi = max(start_s, end_s - 0.1)
+    dur = max(0.0, hi - start_s)
+    t_start = round(min(hi, start_s + min(0.15, dur * 0.1)), 2)
+    t_mid = round(min(hi, start_s + dur * 0.5), 2)
+    t_end = round(hi, 2)
+    return [("start", t_start), ("mid", t_mid), ("end", t_end)]
+
+
+def _build_part_visible_map(beats: list[dict[str, Any]], timeline: list[dict[str, Any]]) -> dict[str, float]:
+    """Mapeia `part_id -> t_visivel_sec` (`birthSec + anim_delay_sec`, beat 0 em 0.0)."""
+    vis: dict[str, float] = {}
+    for idx, (b, tl) in enumerate(zip(beats, timeline)):
+        base_birth = 0.0 if idx == 0 else float(tl.get("trigger_time_sec", tl.get("start_sec", 0.0)))
+        for p in b.get("parts_add") or []:
+            if not isinstance(p, dict):
+                continue
+            pid = str(p.get("id") or "").strip()
+            if not pid or pid in vis:
+                continue
+            delay = max(0.0, float(p.get("anim_delay_sec") or 0.0))
+            vis[pid] = 0.0 if idx == 0 else round(base_birth + delay, 3)
+    return vis
 
 
 def normalize_token(text: str) -> str:
@@ -213,23 +252,61 @@ def derive_build3d_sfx_events(
     *,
     default_gain_db: float = -18.0,
 ) -> list[dict[str, Any]]:
-    """Gera lista `sfx_events` alinhada ao `trigger_time_sec` de cada beat (tipos reais apenas)."""
+    """Gera `sfx_events` unificados (`sfx_events[]` com `part:<id>` + legado `sfx_cue`)."""
+    part_vis = _build_part_visible_map(beats, timeline)
     events: list[dict[str, Any]] = []
     for b, tl in zip(beats, timeline):
+        bid = str(b.get("id", ""))
+        raw_list = b.get("sfx_events")
+        if isinstance(raw_list, list) and len(raw_list) > 0:
+            for ev_idx, ev in enumerate(raw_list):
+                if not isinstance(ev, dict):
+                    continue
+                cue = str(ev.get("cue") or "none").strip()
+                if cue == "none":
+                    continue
+                if cue not in VALID_SFX_CUES:
+                    raise ValueError(f"sfx_events[{ev_idx}].cue inválido em {bid}: {cue!r}")
+                at_spec = str(ev.get("at") or "trigger").strip()
+                if at_spec == "beat_start":
+                    base_t = float(tl.get("start_sec", 0.0))
+                elif at_spec == "trigger":
+                    base_t = float(tl.get("trigger_time_sec", tl.get("start_sec", 0.0)))
+                elif at_spec.startswith("part:"):
+                    pid = at_spec.split(":", 1)[1].strip()
+                    if pid not in part_vis:
+                        raise ValueError(f"sfx_events[{ev_idx}].at referencia peça desconhecida em {bid}: {at_spec!r}")
+                    base_t = part_vis[pid]
+                else:
+                    raise ValueError(f"sfx_events[{ev_idx}].at inválido em {bid}: {at_spec!r}")
+                offset = float(ev.get("offset_sec") or 0.0)
+                t_final = max(0.0, base_t + offset)
+                gain_db = float(ev["gain_db"]) if ev.get("gain_db") is not None else default_gain_db
+                events.append(
+                    {
+                        "type": cue,
+                        "time": round(t_final, 3),
+                        "gain_db": round(gain_db, 2),
+                        "note": f"build3d:{bid}:{at_spec}",
+                    }
+                )
+            continue
+
         cue = str(b.get("sfx_cue") or "none").strip()
         if cue == "none":
             continue
         if cue not in VALID_SFX_CUES:
-            raise ValueError(f"sfx_cue inválido em {b.get('id')}: {cue!r}")
+            raise ValueError(f"sfx_cue inválido em {bid}: {cue!r}")
         gain_db = float(b["sfx_gain_db"]) if b.get("sfx_gain_db") is not None else default_gain_db
         events.append(
             {
                 "type": cue,
                 "time": round(float(tl["trigger_time_sec"]), 3),
                 "gain_db": round(gain_db, 2),
-                "note": f"build3d:{b.get('id', '')}:{tl.get('trigger_source', '')}",
+                "note": f"build3d:{bid}:{tl.get('trigger_source', '')}",
             }
         )
+    events.sort(key=lambda e: (e["time"], e["type"]))
     return events
 
 
@@ -502,6 +579,18 @@ def main() -> int:
     parser.add_argument("--apply-loudnorm", action="store_true", help="Roda loudnorm 2-passadas no áudio informado.")
     parser.add_argument("--no-captions", action="store_true", help="Não queima legenda ASS karaokê no vídeo.")
     parser.add_argument("--preview", action="store_true", help="Salva PNGs dos momentos-chave + checa label bounds.")
+    parser.add_argument(
+        "--preview-frames",
+        type=int,
+        choices=[1, 3],
+        default=1,
+        help="Frames por beat no --preview (1=assentado, 3=início/meio/fim em preview_temporal.png).",
+    )
+    parser.add_argument(
+        "--preview-clip",
+        action="store_true",
+        help="Gera preview_clip.mp4 leve (540x960 @ 12fps) junto com --preview.",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Valida guard e grava plano JSON sem Playwright/FFmpeg.")
     parser.add_argument("--emit-project", default=None, help="Grava project.json com sfx_events para build_audio.py.")
     parser.add_argument("--allow-short", action="store_true", help="Permite duração < 60s (spike Fase 0 / testes).")
@@ -540,6 +629,7 @@ def main() -> int:
     beats = sb.get("beats") or []
     timeline = resolve_beat_timeline(beats, words=words_list or None)
     sfx_events = derive_build3d_sfx_events(beats, timeline)
+    rhythm = compute_rhythm_report(sb)
     total_dur = round(max((float(tl["end_sec"]) for tl in timeline), default=0.0), 3)
     fps = int(sb.get("fps", 30))
     width = int(sb.get("width", 1080))
@@ -572,6 +662,7 @@ def main() -> int:
             "total_frames": total_frames,
             "timeline": timeline,
             "sfx_events": sfx_events,
+            "rhythm": rhythm,
         }
         save_json(plan_path, plan)
         print(f"[DRY-RUN] Plano salvo em {plan_path} (guard_passed={guard_passed}, {total_frames} frames).")
@@ -651,22 +742,37 @@ def main() -> int:
         if args.preview:
             preview_dir = out_path if out_path.suffix == "" else out_path.parent / "preview_frames"
             preview_dir.mkdir(parents=True, exist_ok=True)
+            part_vis_map = _build_part_visible_map(beats, timeline)
+
+            # Sempre captura frame_00_initial.png (t=0.0) para auditar hook inicial
+            page.evaluate("(t) => window.renderAt(t)", 0.0)
+            init_frame_path = preview_dir / "frame_00_initial.png"
+            page.screenshot(path=str(init_frame_path), type="png")
+
             bounds_report: list[dict[str, Any]] = []
             frame_paths: list[Path] = []
             captions: list[str] = []
+            temporal_paths: list[Path] = []
+            temporal_captions: list[str] = []
             for idx, (beat, tl) in enumerate(zip(beats, timeline)):
-                ts = resolve_preview_timestamp(beat, tl)
-                page.evaluate("(t) => window.renderAt(t)", ts)
-                frame_file = preview_dir / f"beat_{idx:02d}_{tl['id']}_{ts:.2f}s.png"
-                page.screenshot(path=str(frame_file), type="png")
-                frame_paths.append(frame_file)
-                bounds = page.evaluate("() => window.getLabelBounds()")
                 lbl = beat.get("label") if isinstance(beat.get("label"), dict) else {}
                 lbl_text = str(lbl.get("text") or "").strip()
                 lbl_metric = str(lbl.get("metric") or "").strip()
                 label_full = f"{lbl_text} ({lbl_metric})" if (lbl_text and lbl_metric) else lbl_text
                 parts_added = [str(p.get("id") or "") for p in (beat.get("parts_add") or []) if isinstance(p, dict)]
                 narr = str(beat.get("narration") or "").strip()
+                anchor_part = str(lbl.get("anchor_part") or "").strip()
+                anchor_vis_t = part_vis_map.get(anchor_part, 0.0) if anchor_part else 0.0
+
+                ts = resolve_preview_timestamp(beat, tl)
+                page.evaluate("(t) => window.renderAt(t)", ts)
+                frame_file = preview_dir / f"beat_{idx:02d}_{tl['id']}_{ts:.2f}s.png"
+                page.screenshot(path=str(frame_file), type="png")
+                frame_paths.append(frame_file)
+                bounds = page.evaluate("() => window.getLabelBounds()")
+                if anchor_part and ts < anchor_vis_t:
+                    bounds["anchorInFrame"] = None
+                    bounds["anchorDeferred"] = True
                 bounds_report.append(
                     {
                         "beat": tl["id"],
@@ -687,9 +793,81 @@ def main() -> int:
                     cap_lines.append(narr)
                 captions.append("\n".join(cap_lines))
 
+                if args.preview_frames == 3:
+                    for slot, t_slot in resolve_preview_timestamps(beat, tl, frames_per_beat=3):
+                        page.evaluate("(t) => window.renderAt(t)", t_slot)
+                        t_file = preview_dir / f"beat_{idx:02d}_{tl['id']}_{slot}_{t_slot:.2f}s.png"
+                        page.screenshot(path=str(t_file), type="png")
+                        temporal_paths.append(t_file)
+                        temporal_captions.append(f"#{idx + 1} {tl['id']} [{slot}] {t_slot:.2f}s")
+
+            clip_name: str | None = None
+            if args.preview_clip:
+                ffmpeg_clip = find_ffmpeg()
+                if not ffmpeg_clip:
+                    print("[AVISO] FFmpeg ausente; preview_clip.mp4 não gerado.", file=sys.stderr)
+                else:
+                    clip_fps = 12
+                    clip_w, clip_h = (540, 960) if height >= width else (960, 540)
+                    clip_path = preview_dir / "preview_clip.mp4"
+                    clip_frames = max(1, int(round(total_dur * clip_fps)))
+                    clip_cmd = [
+                        ffmpeg_clip,
+                        "-y",
+                        "-f",
+                        "image2pipe",
+                        "-vcodec",
+                        "mjpeg",
+                        "-framerate",
+                        str(clip_fps),
+                        "-i",
+                        "-",
+                        "-vf",
+                        f"scale={clip_w}:{clip_h}:flags=lanczos,scale=in_range=pc:out_range=tv,format=yuv420p",
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "veryfast",
+                        "-crf",
+                        "26",
+                        "-color_range",
+                        "tv",
+                        "-color_primaries",
+                        "bt709",
+                        "-color_trc",
+                        "bt709",
+                        "-colorspace",
+                        "bt709",
+                        "-movflags",
+                        "+faststart",
+                        str(clip_path),
+                    ]
+                    cproc = subprocess.Popen(clip_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+                    assert cproc.stdin is not None
+                    try:
+                        for cf in range(clip_frames):
+                            page.evaluate("(t) => window.renderAt(t)", cf / clip_fps)
+                            cproc.stdin.write(page.screenshot(type="jpeg", quality=80))
+                    finally:
+                        try:
+                            cproc.stdin.close()
+                        except OSError:
+                            pass
+                        cproc.wait()
+                    if cproc.returncode == 0:
+                        clip_name = clip_path.name
+                    else:
+                        print(f"[AVISO] Falha ao codificar preview_clip.mp4 (código {cproc.returncode}).", file=sys.stderr)
+
             save_json(
                 preview_dir / "label_bounds.json",
-                {"console_errors": console_errors, "assets": asset_manifest, "beats": bounds_report},
+                {
+                    "console_errors": console_errors,
+                    "assets": asset_manifest,
+                    "initial_frame": init_frame_path.name,
+                    "rhythm": rhythm,
+                    "beats": bounds_report,
+                },
             )
             browser.close()
 
@@ -700,11 +878,30 @@ def main() -> int:
                 montage_name = montage_path.name
             except Exception as exc:  # noqa: BLE001
                 print(f"[AVISO] Falha ao gerar preview_montage.png (usando preview.md): {exc}", file=sys.stderr)
+
+            temporal_montage_name: str | None = None
+            if temporal_paths:
+                try:
+                    t_montage_path = preview_dir / "preview_temporal.png"
+                    build_grid_from_images(
+                        temporal_paths,
+                        t_montage_path,
+                        cols=3,
+                        tile_width=300,
+                        captions=temporal_captions,
+                    )
+                    temporal_montage_name = t_montage_path.name
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[AVISO] Falha ao gerar preview_temporal.png: {exc}", file=sys.stderr)
+
             write_preview_markdown(
                 bounds_report,
                 preview_dir / "preview.md",
                 title=f"Preview Semântico — {sb.get('title') or sb.get('project_id', 'build3d')}",
                 montage_name=montage_name,
+                temporal_montage_name=temporal_montage_name,
+                clip_name=clip_name,
+                rhythm=rhythm,
             )
 
             overlaps = [b["beat"] for b in bounds_report if b.get("overlapsCaption")]

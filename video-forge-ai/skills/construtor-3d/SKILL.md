@@ -17,12 +17,16 @@ Acione esta skill quando o pedido envolver:
 ## Fluxo Obrigatório (Zero Edição no Restante do Repo)
 1. **Storyboard (`schemas/build3d_storyboard.schema.json`):**
    - Parta de `templates/build3d_exemplo.json` (exemplo genérico de energia solar residencial — 100% original, nunca copie tema, personagem ou roteiro de terceiros).
-   - Prefira as primitivas genéricas compostas (`base`, `panel`, `tap`, `tree`, `character`, `house`, `box`, `cylinder`, `pipe`, `cone`, `slab`, `arch`, `image_plane`, `pipe_run`). Tipos desconhecidos **reprovam** no guard e lançam erro no template (sem fallback silencioso para `box`).
-   - Para visuais gerados por IA específicos do tema, use `image_plane` com `params.asset` relativo ao diretório do storyboard (`.png`/`.jpg`/`.jpeg`/`.webp`, até 4 MB). Para dutos/canos conectáveis, use `pipe_run` com `params.points` locais. Para cópias em série, use `params.repeat: {count, step}` (1–64) e `anim_delay_sec` opcional.
-   - Ative o personagem reativo via `scene.character.enabled: true` (reage por pose a `hook`, `problem`, `solution` e `payoff`).
+   - Prefira as primitivas genéricas compostas (`base`, `panel`, `tap`, `tree`, `character`, `house`, `box`, `cylinder`, `pipe`, `cone`, `slab`, `arch`, `image_plane`, `pipe_run`, `particles`). Tipos desconhecidos **reprovam** no guard e lançam erro no template (sem fallback silencioso para `box`).
+   - Para visuais gerados por IA específicos do tema, use `image_plane` com `params.asset` relativo ao diretório do storyboard (`.png`/`.jpg`/`.jpeg`/`.webp`, até 4 MB). Para sprite sheets, adicione `params.frames: {cols, rows, count, fps, loop}` (dimensões devem ser divisíveis por `cols`/`rows`).
+   - Para dutos/canos conectáveis com movimento interno, use `pipe_run` com `params.points` locais e `params.flow: {enabled_from_beat, speed, color, particle_size, spacing, direction}`. Para efeitos contínuos genéricos, use `particles` (orçamento global ≤ 800 partículas).
+   - Para cópias em série, use `params.repeat: {count, step, stagger_sec}` (1–64) e `anim_delay_sec` opcional. Para animações contínuas por peça, use `beats[].motions[]` (`loop: none|loop|pingpong`, `pos_offset`, `rot_deg`, `rot_y_deg`, `scale`, `opacity`).
+   - Para câmera viva, use `beats[].camera.move` (`to_pos`, `to_look_at`, `to_fov`, `delay_sec`, `duration_sec`, `ease`, `arc_height`), `drift_amp` (`0` desliga), `transition_sec` e `shake` (proibido no beat 0). Para transições de beat, use `beats[].transition` (`none|punch_in|whip|dip`, `dip` proibido no beat 0, máx 15%).
+   - Ative o personagem reativo via `scene.character.enabled: true` (com `scale` opcional) e dirija atuação/locomoção com `beats[].character` (`gesture`: `wave|point|think|worried|celebrate|scared|carry|push|inspect|idle`, `target_part`, `pos`, `rot_y`, `move_duration_sec`, `at: beat_start|trigger`).
+   - Destaque peças com `effects.highlight_part` + `highlight_style` (`pulse|glow|ring|dim_others`). Anime rótulos com `label.enter` (`fade|pop|slide|stamp`), `at_trigger` e contador pt-BR (`count_from`, `count_to`, `count_decimals`, `count_prefix`, `count_suffix`).
    - Todo beat exige `kind` explícito (`"hook" | "problem" | "solution" | "payoff"`) sem dois `problem` seguidos; todo beat com `parts_add` exige `label.text` e todo `payoff` exige número concreto.
    - Use `trigger_word` para cravar a entrada da peça e do SFX exatamente na palavra falada.
-   - Em `sfx_cue`, use **apenas** tipos reais de `scripts/build_audio.py`: `none`, `click`, `paper_land`, `whoosh`, `whoosh_long`, `sub_hit`, `marker`, `chalk`, `horn_distant` (não existe `"pop"`).
+   - Em `sfx_cue` ou `beats[].sfx_events[]` (`at: "trigger" | "beat_start" | "part:<id>"`, `offset_sec`, `gain_db`), use **apenas** tipos reais de `scripts/build_audio.py`: `none`, `click`, `paper_land`, `whoosh`, `whoosh_long`, `sub_hit`, `marker`, `chalk`, `horn_distant` (não existe `"pop"`).
 2. **Portão Pré-Render (`scripts/build3d_guard.py`):**
    ```bash
    python3 video-forge-ai/scripts/build3d_guard.py work/build3d_sb.json \
@@ -54,15 +58,17 @@ Acione esta skill quando o pedido envolver:
    ```
    Com `--no-bed` e preset viral ativo, o `build_audio.py` aplica room tone rosa a `-50 dBFS` e normaliza em `-14 LUFS`.
    **Regra de consistência:** use o **mesmo** `--viral-preset` nas três etapas (`generate_voice.py`, `build_audio.py` e `render_build3d.py`). Se trocar para `retencao_dinamica`, troque nas três.
-5. **Preview de quadros-chave (checagem de rótulos vs. legenda):**
+5. **Preview temporal e de quadros-chave (checagem de rótulos, ritmo e legenda):**
    ```bash
    python3 video-forge-ai/scripts/render_build3d.py \
      --storyboard work/build3d_sb.json \
      --words work/audio/palavras.json \
      --out work/preview \
-     --preview
+     --preview \
+     --preview-frames 3 \
+     --preview-clip
    ```
-   O preview grava `beat_XX_<id>.png`, `preview_montage.png` (grade semântica com rodapé via Pillow ou grade FFmpeg), `preview.md` (tabela de aprovação) e `label_bounds.json` confirmando `overlapsCaption: false`, `anchorInFrame` e hashes SHA-256 dos assets.
+   O preview sempre grava `frame_00_initial.png`, `beat_XX_<id>.png`, `preview_montage.png`, `preview.md` (tabela semântica + tabela de ritmo visual) e `label_bounds.json` (`overlapsCaption`, `anchorInFrame`, `rhythm` e SHA-256 dos assets). Com `--preview-frames 3`, gera também `preview_temporal.png` (início/meio/fim por beat); com `--preview-clip`, gera `preview_clip.mp4` leve (540×960 @ 12 fps).
 6. **Render final BT.709 + legenda cinética + manifesto `.render.json` + QA:**
    ```bash
    python3 video-forge-ai/scripts/render_build3d.py \

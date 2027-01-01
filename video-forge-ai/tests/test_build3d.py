@@ -577,6 +577,382 @@ class TestBuild3DModule(unittest.TestCase):
                 self.assertTrue(out_png.is_file())
                 self.assertGreater(out_png.stat().st_size, 500)
 
+    def test_item0_unknown_fields_ghost_hide_and_singletons(self) -> None:
+        # unknown_fields: aviso sem --strict, erro com --strict nomeando o caminho
+        sb_unk = copy.deepcopy(self.sb)
+        sb_unk["campo_fantasma"] = 123
+        c_soft, warns = build3d_guard.check_build3d_storyboard(sb_unk, strict=False)
+        self.assertTrue({c["check"]: c["passed"] for c in c_soft}["unknown_fields"])
+        self.assertTrue(any("campo_fantasma" in w for w in warns))
+        c_strict, _ = build3d_guard.check_build3d_storyboard(sb_unk, strict=True)
+        by_s = {c["check"]: c for c in c_strict}
+        self.assertFalse(by_s["unknown_fields"]["passed"])
+        self.assertIn("campo_fantasma", by_s["unknown_fields"]["detail"])
+
+        # parts_hide fantasma
+        sb_hide = copy.deepcopy(self.sb)
+        sb_hide["beats"][1]["parts_hide"] = ["peca_inexistente"]
+        bh = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(sb_hide)[0]}
+        self.assertFalse(bh["parts_hide_valid"])
+
+        # singleton duplicado (tank com dois IDs diferentes)
+        sb_dup = copy.deepcopy(self.sb)
+        sb_dup["beats"][1].setdefault("parts_add", []).append({"id": "tank_a", "type": "tank"})
+        sb_dup["beats"][2].setdefault("parts_add", []).append({"id": "tank_b", "type": "tank"})
+        bdup = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(sb_dup)[0]}
+        self.assertFalse(bdup["no_duplicate_singletons"])
+
+        # scene.character.enabled + parts_add character emite aviso
+        sb_char = copy.deepcopy(self.sb)
+        sb_char.setdefault("scene", {}).setdefault("character", {})["enabled"] = True
+        sb_char["beats"][1].setdefault("parts_add", []).append({"id": "ator_extra", "type": "character"})
+        _, cw = build3d_guard.check_build3d_storyboard(sb_char, strict=False)
+        self.assertTrue(any("character" in w for w in cw))
+
+    def test_item1_temporal_preview_rhythm_and_clip(self) -> None:
+        import contact_sheet
+
+        slots_1 = render_build3d.resolve_preview_timestamps(
+            self.sb["beats"][0], {"start_sec": 0.0, "end_sec": 6.0, "trigger_time_sec": 1.0}, frames_per_beat=1
+        )
+        self.assertEqual(len(slots_1), 1)
+        self.assertEqual(slots_1[0][0], "settled")
+
+        slots_3 = render_build3d.resolve_preview_timestamps(
+            self.sb["beats"][0], {"start_sec": 2.0, "end_sec": 8.0, "trigger_time_sec": 3.0}, frames_per_beat=3
+        )
+        self.assertEqual([s[0] for s in slots_3], ["start", "mid", "end"])
+        self.assertLess(slots_3[0][1], slots_3[1][1])
+        self.assertLess(slots_3[1][1], slots_3[2][1])
+
+        # Hook verdadeiramente estático falha em --strict
+        static_sb = copy.deepcopy(self.sb)
+        static_sb["hook_card"] = {}
+        static_sb["scene"]["character"] = {"enabled": False}
+        static_sb["beats"][0]["camera"].pop("move", None)
+        static_sb["beats"][0].pop("motions", None)
+        for p in static_sb["beats"][0].get("parts_add") or []:
+            p["anim"] = "none"
+        static_sb["beats"][0]["duration_sec"] = 7.0
+        static_sb["beats"][1]["duration_sec"] = 7.0
+        static_sb["beats"][1]["parts_add"] = []
+        static_sb["beats"][1]["camera"]["pos"] = list(static_sb["beats"][0]["camera"]["pos"])
+        static_sb["beats"][1]["camera"]["fov"] = static_sb["beats"][0]["camera"]["fov"]
+        static_sb["beats"][1]["camera"].pop("move", None)
+        static_sb["beats"][1].pop("motions", None)
+        cs, _ = build3d_guard.check_build3d_storyboard(static_sb, allow_short=True, strict=True)
+        by_n = {c["check"]: c["passed"] for c in cs}
+        self.assertFalse(by_n["hook_sem_movimento"])
+        self.assertFalse(by_n["beat_sem_evento"])
+        self.assertFalse(by_n["camera_parada"])
+
+        rhythm = build3d_guard.compute_rhythm_report(self.sb)
+        self.assertIn("pct_time_with_event", rhythm)
+        self.assertTrue(rhythm["hook_has_motion"])
+
+        with tempfile.TemporaryDirectory(prefix="vf_b3d_rhythm_") as td:
+            d = Path(td)
+            md_path = contact_sheet.write_preview_markdown(
+                [{"beat": "b1", "kind": "hook", "t_sec": 1.0, "label": "OK", "parts_added": [], "narration": "Teste"}],
+                d / "preview.md",
+                temporal_montage_name="preview_temporal.png",
+                clip_name="preview_clip.mp4",
+                rhythm=rhythm,
+            )
+            txt = md_path.read_text(encoding="utf-8")
+            self.assertIn("## Ritmo Visual", txt)
+            self.assertIn("preview_temporal.png", txt)
+            self.assertIn("preview_clip.mp4", txt)
+
+            if common.find_ffmpeg():
+                imgs = []
+                for idx, color in enumerate(("navy", "teal")):
+                    p = d / f"c{idx}.png"
+                    subprocess.run(
+                        [common.find_ffmpeg(), "-y", "-f", "lavfi", "-i", f"color=c={color}:s=180x320:d=1", "-frames:v", "1", str(p)],
+                        check=True,
+                        capture_output=True,
+                    )
+                    imgs.append(p)
+                mp4 = contact_sheet.encode_preview_clip(imgs, d / "preview_clip.mp4", fps=12, width=180, height=320)
+                self.assertTrue(mp4.is_file())
+                self.assertGreater(mp4.stat().st_size, 500)
+
+    def test_item2_camera_move_shake_and_drift_validation(self) -> None:
+        good = copy.deepcopy(self.sb)
+        good["beats"][1]["camera"]["drift_amp"] = 0.0
+        good["beats"][1]["camera"]["move"] = {
+            "to_pos": [10, 6, 12],
+            "to_look_at": [0, 2, 0],
+            "to_fov": 36,
+            "duration_sec": 2.0,
+            "ease": "back_out",
+            "arc_height": 1.5,
+        }
+        good["beats"][1]["camera"]["shake"] = {"amplitude": 0.3, "duration_sec": 0.35}
+        cg = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(good)[0]}
+        self.assertTrue(cg["camera_valid"])
+
+        # Shake proibido no beat 0
+        bad0 = copy.deepcopy(self.sb)
+        bad0["beats"][0]["camera"]["shake"] = {"amplitude": 0.25, "duration_sec": 0.3}
+        cb0 = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad0)[0]}
+        self.assertFalse(cb0["camera_valid"])
+
+        # to_fov inválido + duração overflow
+        bad_mv = copy.deepcopy(self.sb)
+        bad_mv["beats"][1]["duration_sec"] = 3.0
+        bad_mv["beats"][1]["camera"]["move"] = {"to_pos": [5, 5, 5], "to_fov": 99, "duration_sec": 5.0}
+        cbm = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad_mv)[0]}
+        self.assertFalse(cbm["camera_valid"])
+
+    def test_item3_motions_and_repeat_stagger_validation(self) -> None:
+        good = copy.deepcopy(self.sb)
+        first_part = good["beats"][0]["parts_add"][0]["id"]
+        good["beats"][1]["motions"] = [
+            {
+                "part_id": first_part,
+                "duration_sec": 2.0,
+                "loop": "pingpong",
+                "ease": "ease_in_out",
+                "keyframes": [
+                    {"at": 0.0, "pos_offset": [0, 0, 0], "opacity": 1.0},
+                    {"at": 1.0, "pos_offset": [0, 1.0, 0], "opacity": 0.5},
+                ],
+            }
+        ]
+        good["beats"][2].setdefault("parts_add", []).append(
+            {"id": "stagger_row", "type": "box", "anim": "drop", "params": {"repeat": {"count": 3, "step": [1.5, 0, 0], "stagger_sec": 0.25}}}
+        )
+        cg = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(good)[0]}
+        self.assertTrue(cg["motions_valid"])
+        self.assertTrue(cg["repeat_valid"])
+
+        # Conflito de mesmo canal no mesmo beat
+        bad_conf = copy.deepcopy(self.sb)
+        bad_conf["beats"][1]["motions"] = [
+            {"part_id": first_part, "duration_sec": 2.0, "keyframes": [{"at": 0, "pos_offset": [0, 0, 0]}, {"at": 1, "pos_offset": [1, 0, 0]}]},
+            {"part_id": first_part, "delay_sec": 0.5, "duration_sec": 2.0, "keyframes": [{"at": 0, "pos_offset": [0, 0, 0]}, {"at": 1, "pos_offset": [0, 1, 0]}]},
+        ]
+        cbc = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad_conf)[0]}
+        self.assertFalse(cbc["motions_valid"])
+
+        # Conflito motion + parts_hide no mesmo beat
+        bad_hide = copy.deepcopy(self.sb)
+        bad_hide["beats"][1]["parts_hide"] = [first_part]
+        bad_hide["beats"][1]["motions"] = [
+            {"part_id": first_part, "duration_sec": 1.5, "keyframes": [{"at": 0, "opacity": 1}, {"at": 1, "opacity": 0}]}
+        ]
+        cbh = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad_hide)[0]}
+        self.assertFalse(cbh["motions_valid"])
+
+        # Aviso ao rotacionar billboard
+        warn_bb = copy.deepcopy(self.sb)
+        warn_bb["beats"][1].setdefault("parts_add", []).append(
+            {"id": "bb_img", "type": "image_plane", "params": {"asset": "x.png", "billboard": True}}
+        )
+        warn_bb["beats"][1]["motions"] = [
+            {"part_id": "bb_img", "duration_sec": 1.0, "keyframes": [{"at": 0, "rot_y_deg": 0}, {"at": 1, "rot_y_deg": 90}]}
+        ]
+        _, bb_warns = build3d_guard.check_build3d_storyboard(warn_bb, strict=False)
+        self.assertTrue(any("billboard" in w for w in bb_warns))
+
+    def test_item4_character_actor_validation(self) -> None:
+        good = copy.deepcopy(self.sb)
+        first_part = good["beats"][0]["parts_add"][0]["id"]
+        good["scene"].setdefault("character", {})["scale"] = 1.1
+        good["beats"][1]["character"] = {
+            "gesture": "inspect",
+            "target_part": first_part,
+            "pos": [-2.0, 0.0, 3.0],
+            "rot_y": 0.4,
+            "move_duration_sec": 1.5,
+            "at": "trigger",
+        }
+        cg = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(good)[0]}
+        self.assertTrue(cg["character_valid"])
+
+        bad = copy.deepcopy(self.sb)
+        bad["beats"][1]["character"] = {"gesture": "danca_maluca", "target_part": "peca_futura", "move_duration_sec": 99}
+        cb = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad)[0]}
+        self.assertFalse(cb["character_valid"])
+
+    def test_item5_pipe_flow_and_particles_budget(self) -> None:
+        good = copy.deepcopy(self.sb)
+        b2_id = good["beats"][2]["id"]
+        good["beats"][1].setdefault("parts_add", []).append(
+            {
+                "id": "cano_fluxo",
+                "type": "pipe_run",
+                "params": {
+                    "points": [[0, 0, 0], [0, 2, 0], [2, 2, 0]],
+                    "radius": 0.14,
+                    "flow": {"enabled_from_beat": b2_id, "speed": 1.5, "direction": 1, "color": "#38BDF8"},
+                },
+            }
+        )
+        good["beats"][2].setdefault("parts_add", []).append(
+            {"id": "vapor", "type": "particles", "params": {"rate": 15, "life_sec": 2.0, "velocity": [0, 2, 0]}}
+        )
+        cg = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(good)[0]}
+        self.assertTrue(cg["flow_valid"])
+        self.assertTrue(cg["particles_valid"])
+
+        # enabled_from_beat anterior ao nascimento do cano
+        bad_flow = copy.deepcopy(self.sb)
+        bad_flow["beats"][2].setdefault("parts_add", []).append(
+            {
+                "id": "cano_cedo",
+                "type": "pipe_run",
+                "params": {
+                    "points": [[0, 0, 0], [1, 0, 0]],
+                    "radius": 0.1,
+                    "flow": {"enabled_from_beat": bad_flow["beats"][0]["id"], "direction": 2},
+                },
+            }
+        )
+        cbf = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad_flow)[0]}
+        self.assertFalse(cbf["flow_valid"])
+
+        # Orçamento global > 800 partículas
+        bad_pt = copy.deepcopy(self.sb)
+        bad_pt["beats"][1].setdefault("parts_add", []).append(
+            {"id": "p1", "type": "particles", "params": {"rate": 250, "life_sec": 2.0}}
+        )
+        bad_pt["beats"][2].setdefault("parts_add", []).append(
+            {"id": "p2", "type": "particles", "params": {"rate": 250, "life_sec": 2.0}}
+        )
+        cbp = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad_pt)[0]}
+        self.assertFalse(cbp["particles_valid"])
+
+    def test_item6_highlight_and_counter_validation(self) -> None:
+        good = copy.deepcopy(self.sb)
+        first_part = good["beats"][0]["parts_add"][0]["id"]
+        good["beats"][1].setdefault("effects", {})["highlight_part"] = first_part
+        good["beats"][1]["effects"]["highlight_style"] = "ring"
+        good["beats"][1]["label"]["enter"] = "stamp"
+        good["beats"][1]["label"]["count_from"] = 0
+        good["beats"][1]["label"]["count_to"] = 1250.5
+        good["beats"][1]["label"]["count_decimals"] = 1
+        good["beats"][1]["label"]["count_prefix"] = "R$ "
+        cg = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(good)[0]}
+        self.assertTrue(cg["highlight_valid"])
+
+        bad = copy.deepcopy(self.sb)
+        bad["beats"][1].setdefault("effects", {})["highlight_part"] = "nao_existe"
+        bad["beats"][1]["effects"]["highlight_style"] = "strobe"
+        cb = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad)[0]}
+        self.assertFalse(cb["highlight_valid"])
+
+    def test_item7_unified_sfx_clock_and_transitions(self) -> None:
+        # sfx_events[] com part:<id> respeitando anim_delay_sec
+        beats = [
+            {
+                "id": "b0",
+                "duration_sec": 3.0,
+                "sfx_cue": "whoosh",
+                "parts_add": [{"id": "base", "type": "base"}],
+            },
+            {
+                "id": "b1",
+                "duration_sec": 4.0,
+                "parts_add": [{"id": "bloco", "type": "box", "anim_delay_sec": 0.7}],
+                "sfx_events": [
+                    {"cue": "click", "at": "part:bloco", "offset_sec": 0.1, "gain_db": -16},
+                    {"cue": "sub_hit", "at": "beat_start"},
+                ],
+            },
+        ]
+        tl = [
+            {"id": "b0", "start_sec": 0.0, "end_sec": 3.0, "duration_sec": 3.0, "trigger_time_sec": 0.5, "trigger_source": "test"},
+            {"id": "b1", "start_sec": 3.0, "end_sec": 7.0, "duration_sec": 4.0, "trigger_time_sec": 4.0, "trigger_source": "test"},
+        ]
+        evs = render_build3d.derive_build3d_sfx_events(beats, tl)
+        self.assertEqual(len(evs), 3)
+        self.assertAlmostEqual(evs[0]["time"], 0.5, places=3)  # legado b0
+        self.assertAlmostEqual(evs[1]["time"], 3.0, places=3)  # beat_start b1
+        self.assertAlmostEqual(evs[2]["time"], 4.8, places=3)  # 4.0 + 0.7 + 0.1
+
+        # Rejeita "pop" no guard e no derive
+        bad_sfx = copy.deepcopy(self.sb)
+        bad_sfx["beats"][1]["sfx_events"] = [{"cue": "pop", "at": "trigger"}]
+        cbs = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad_sfx)[0]}
+        self.assertFalse(cbs["sfx_events_valid"])
+        with self.assertRaises(ValueError):
+            render_build3d.derive_build3d_sfx_events([{"id": "x", "sfx_events": [{"cue": "pop", "at": "trigger"}]}], [tl[0]])
+
+        # dip proibido no beat 0, permitido nos demais
+        good_tr = copy.deepcopy(self.sb)
+        good_tr["beats"][1]["transition"] = {"type": "dip", "duration_sec": 0.35}
+        cgt = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(good_tr)[0]}
+        self.assertTrue(cgt["transition_valid"])
+
+        bad_tr = copy.deepcopy(self.sb)
+        bad_tr["beats"][0]["transition"] = {"type": "dip", "duration_sec": 0.35}
+        cbt = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad_tr)[0]}
+        self.assertFalse(cbt["transition_valid"])
+
+    def test_item8_sprite_sheet_dimensions_validation(self) -> None:
+        import struct
+
+        def _fake_png(w: int, h: int) -> bytes:
+            return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", w, h) + b"\x08\x06\x00\x00\x00"
+
+        with tempfile.TemporaryDirectory(prefix="vf_b3d_sprite_") as td:
+            d = Path(td)
+            p_ok = d / "sheet_ok.png"
+            p_ok.write_bytes(_fake_png(512, 256))
+            self.assertEqual(build3d_guard.read_image_dimensions(p_ok), (512, 256))
+
+            good = copy.deepcopy(self.sb)
+            good["beats"][1].setdefault("parts_add", []).append(
+                {
+                    "id": "anim_sprite",
+                    "type": "image_plane",
+                    "params": {"asset": "sheet_ok.png", "frames": {"cols": 4, "rows": 2, "count": 8, "fps": 10, "loop": True}},
+                }
+            )
+            cg = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(good, storyboard_dir=d)[0]}
+            self.assertTrue(cg["assets_valid"])
+
+            # Não divisível: 510 não divide por 4
+            p_bad = d / "sheet_bad.png"
+            p_bad.write_bytes(_fake_png(510, 256))
+            bad = copy.deepcopy(self.sb)
+            bad["beats"][1].setdefault("parts_add", []).append(
+                {
+                    "id": "anim_bad",
+                    "type": "image_plane",
+                    "params": {"asset": "sheet_bad.png", "frames": {"cols": 4, "rows": 2}},
+                }
+            )
+            checks_bad, _ = build3d_guard.check_build3d_storyboard(bad, storyboard_dir=d)
+            asset_chk = {c["check"]: c for c in checks_bad}["assets_valid"]
+            self.assertFalse(asset_chk["passed"])
+            self.assertIn("510x256", asset_chk["detail"])
+            self.assertIn("4x2", asset_chk["detail"])
+
+    def test_template_contains_motion_runtime_markers(self) -> None:
+        markers = [
+            "particles(spec)",
+            "evalEase(",
+            "staggerChildren",
+            "leftLeg",
+            "rightLeg",
+            "flowEntries",
+            "particleEmitters",
+            "updateHighlight(",
+            "updateSprites(",
+            "updateMotions(",
+            "dip-overlay",
+            "PAL.label_bg_hex",
+            "PAL.label_text_hex",
+            "ClampToEdgeWrapping",
+            "formatPtBrNumber",
+        ]
+        for mk in markers:
+            self.assertIn(mk, self.tpl_html, f"Marcador ausente em scene_build3d_base.html: {mk}")
+
 
 if __name__ == "__main__":
     unittest.main()

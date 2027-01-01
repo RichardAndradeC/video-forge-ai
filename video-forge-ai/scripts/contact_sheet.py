@@ -207,17 +207,104 @@ def build_grid_from_images(
             return out_png
 
 
+def encode_preview_clip(
+    image_paths: list[Path],
+    out_mp4: Path,
+    *,
+    fps: int = 12,
+    width: int = 540,
+    height: int = 960,
+    frame_duration_sec: float | None = None,
+) -> Path:
+    """Codifica uma lista de imagens em `preview_clip.mp4` leve (BT.709, yuv420p)."""
+    if not image_paths:
+        raise ValueError("image_paths vazio para encode_preview_clip.")
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg não encontrado no PATH para gerar preview_clip.mp4.")
+    import tempfile
+
+    fps_val = max(1, int(fps))
+    dur_per_img = float(frame_duration_sec) if frame_duration_sec is not None else (1.0 / fps_val)
+    dur_per_img = max(1.0 / 60.0, dur_per_img)
+
+    with tempfile.TemporaryDirectory(prefix="vf_prevclip_") as tmpdir:
+        list_file = Path(tmpdir) / "frames.txt"
+        lines: list[str] = []
+        for p in image_paths:
+            esc = p.resolve().as_posix().replace("'", "'\\''")
+            lines.append(f"file '{esc}'")
+            lines.append(f"duration {dur_per_img:.6f}")
+        last_esc = image_paths[-1].resolve().as_posix().replace("'", "'\\''")
+        lines.append(f"file '{last_esc}'")
+        list_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        vf = (
+            f"scale={int(width)}:{int(height)}:force_original_aspect_ratio=decrease,"
+            f"pad={int(width)}:{int(height)}:(ow-iw)/2:(oh-ih)/2:color=0x10141A,"
+            "scale=out_range=tv,format=yuv420p"
+        )
+        run_cmd(
+            [
+                ffmpeg,
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(list_file),
+                "-vf",
+                vf,
+                "-r",
+                str(fps_val),
+                "-vsync",
+                "cfr",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "26",
+                "-color_range",
+                "tv",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-colorspace",
+                "bt709",
+                "-movflags",
+                "+faststart",
+                str(out_mp4),
+            ],
+            check=True,
+        )
+        return out_mp4
+
+
 def write_preview_markdown(
     entries: list[dict[str, Any]],
     out_md: Path,
     *,
     title: str = "Preview Semântico — build3d",
     montage_name: str | None = "preview_montage.png",
+    temporal_montage_name: str | None = None,
+    clip_name: str | None = None,
+    rhythm: dict[str, Any] | None = None,
 ) -> Path:
     """Grava `preview.md` tabular (stdlib pura) como acompanhamento/fallback sem Pillow."""
     lines = [f"# {title}", ""]
+    artifacts: list[str] = []
     if montage_name:
-        lines.extend([f"Montagem: `{montage_name}`", ""])
+        artifacts.append(f"Montagem: `{montage_name}`")
+    if temporal_montage_name:
+        artifacts.append(f"Temporal: `{temporal_montage_name}`")
+    if clip_name:
+        artifacts.append(f"Clipe: `{clip_name}`")
+    if artifacts:
+        lines.extend([" | ".join(artifacts), ""])
     lines.extend(
         [
             "| # | Beat | Tipo | t (s) | Rótulo | Peças novas | Âncora | Legenda | Narração |",
@@ -239,6 +326,34 @@ def write_preview_markdown(
         lines.append(
             f"| {idx} | `{beat_id}` | {kind} | {t_sec} | {label} | {parts} | {anchor_str} | {overlap} | {narr} |"
         )
+    if rhythm and isinstance(rhythm, dict):
+        pct = float(rhythm.get("pct_time_with_event") or 0.0)
+        static_b = ", ".join(rhythm.get("static_beats") or []) or "nenhum"
+        static_c = ", ".join(rhythm.get("static_cameras") or []) or "nenhuma"
+        hook_ok = "sim" if rhythm.get("hook_has_motion") else "NÃO"
+        lines.extend(
+            [
+                "",
+                "## Ritmo Visual",
+                "",
+                f"- **Tempo com evento visual:** {pct:.1f}%",
+                f"- **Hook com movimento:** {hook_ok}",
+                f"- **Beats estáticos (>6s sem evento):** {static_b}",
+                f"- **Câmeras paradas (>6s sem deslocamento/FOV):** {static_c}",
+                "",
+                "| Beat | Dur (s) | Gesto | Câmera (Δ / FOV) | Motions | Fluxo | Partículas | Eventos | Maior pausa (s) |",
+                "|---|---|---|---|---|---|---|---|---|",
+            ]
+        )
+        for row in rhythm.get("beats") or []:
+            cam_flag = "move" if row.get("camera_move") else "cut"
+            cam_str = f"{cam_flag} ({float(row.get('camera_disp') or 0):.2f} / {float(row.get('fov_delta') or 0):.1f}°)"
+            lines.append(
+                f"| `{row.get('beat', '')}` | {float(row.get('duration_sec') or 0):.2f} | "
+                f"{row.get('gesture', '—')} | {cam_str} | {int(row.get('motions') or 0)} | "
+                f"{'sim' if row.get('flow_active') else '—'} | {'sim' if row.get('particles_active') else '—'} | "
+                f"{int(row.get('event_count') or 0)} | {float(row.get('max_gap_sec') or 0):.2f} |"
+            )
     out_md.parent.mkdir(parents=True, exist_ok=True)
     out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out_md
