@@ -386,8 +386,8 @@ class MuseVoiceAdapterTests(unittest.TestCase):
         self.assertAlmostEqual(float(aligned[1]["end"]), 1.1, places=3)
         self.assertAlmostEqual(float(aligned[1]["probability"]), 0.78, places=3)
 
-        # Caso 2: M:N desigual ("2,2 kWh" -> 5 tokens falados) mantém tokens falados sem deslocar "por dia."
-        whisper_mn = [
+        # Caso 2: equivalência real ("2,2 kWh" ↔ "dois vírgula dois quilowatts hora" E ↔ "2 ,2 kW hora") colapsa sem delta
+        whisper_extenso = [
             {"text": "Gera", "start": 0.0, "end": 0.3, "duration": 0.3, "probability": 0.96},
             {"text": "dois", "start": 0.3, "end": 0.5, "duration": 0.2, "probability": 0.92},
             {"text": "vírgula", "start": 0.5, "end": 0.75, "duration": 0.25, "probability": 0.89},
@@ -397,13 +397,137 @@ class MuseVoiceAdapterTests(unittest.TestCase):
             {"text": "por", "start": 1.5, "end": 1.7, "duration": 0.2, "probability": 0.97},
             {"text": "dia", "start": 1.7, "end": 2.0, "duration": 0.3, "probability": 0.96},
         ]
-        aligned_mn, unmatched_mn = generate_voice.align_whisper_words_to_script(whisper_mn, "Gera 2,2 kWh por dia.")
-        self.assertEqual(aligned_mn[-2]["text"], "por")
-        self.assertEqual(aligned_mn[-1]["text"], "dia.")
-        self.assertAlmostEqual(float(aligned_mn[-2]["start"]), 1.5, places=3)
-        self.assertEqual(len(unmatched_mn), 1)
-        self.assertEqual(unmatched_mn[0]["kind"], "replace")
-        self.assertEqual(unmatched_mn[0]["script_tokens"], ["2,2", "kWh"])
+        aligned_ext, unmatched_ext = generate_voice.align_whisper_words_to_script(whisper_extenso, "Gera 2,2 kWh por dia.")
+        self.assertEqual([w["text"] for w in aligned_ext], ["Gera", "2,2", "kWh", "por", "dia."])
+        self.assertEqual(unmatched_ext, [])
+        self.assertAlmostEqual(float(aligned_ext[1]["start"]), 0.3, places=3)
+        self.assertAlmostEqual(float(aligned_ext[1]["end"]), 0.95, places=3)
+        self.assertAlmostEqual(float(aligned_ext[1]["probability"]), 0.89, places=3)
+        self.assertAlmostEqual(float(aligned_ext[2]["start"]), 0.95, places=3)
+        self.assertAlmostEqual(float(aligned_ext[2]["end"]), 1.5, places=3)
+        self.assertAlmostEqual(float(aligned_ext[2]["probability"]), 0.88, places=3)
+
+        # Caso 3: divergência M:N realmente incompatível mantém tokens falados sem deslocar "por dia."
+        whisper_unmatched = [
+            {"text": "Gera", "start": 0.0, "end": 0.3, "duration": 0.3, "probability": 0.96},
+            {"text": "foo", "start": 0.3, "end": 0.6, "duration": 0.3, "probability": 0.85},
+            {"text": "bar", "start": 0.6, "end": 0.9, "duration": 0.3, "probability": 0.84},
+            {"text": "baz", "start": 0.9, "end": 1.2, "duration": 0.3, "probability": 0.86},
+            {"text": "por", "start": 1.2, "end": 1.5, "duration": 0.3, "probability": 0.97},
+            {"text": "dia", "start": 1.5, "end": 1.8, "duration": 0.3, "probability": 0.96},
+        ]
+        aligned_unm, unmatched_unm = generate_voice.align_whisper_words_to_script(whisper_unmatched, "Gera alpha beta por dia.")
+        self.assertEqual(aligned_unm[-2]["text"], "por")
+        self.assertEqual(aligned_unm[-1]["text"], "dia.")
+        self.assertAlmostEqual(float(aligned_unm[-2]["start"]), 1.2, places=3)
+        self.assertEqual(len(unmatched_unm), 1)
+        self.assertEqual(unmatched_unm[0]["kind"], "replace")
+        self.assertEqual(unmatched_unm[0]["script_tokens"], ["alpha", "beta"])
+
+    def test_ptbr_number_and_unit_equivalence_sample11_coverage_and_collapse(self) -> None:
+        # Cenário exato reportado na amostra 11 com faster-whisper real
+        text_spoken = (
+            "Um painel de quinhentos e cinquenta watts gera dois vírgula dois quilowatts-hora "
+            "por dia, com oitenta e cinco por cento de eficiência e mil e quinhentos reais."
+        )
+        script_text = "Um painel de 550W gera 2,2 kWh por dia, com 85% de eficiência e 1.500 reais."
+        whisper_real = [
+            {"text": "Um", "start": 0.0, "end": 0.15, "duration": 0.15, "probability": 0.95},
+            {"text": "painel", "start": 0.15, "end": 0.45, "duration": 0.30, "probability": 0.96},
+            {"text": "de", "start": 0.45, "end": 0.60, "duration": 0.15, "probability": 0.98},
+            {"text": "550", "start": 0.60, "end": 1.10, "duration": 0.50, "probability": 0.92},
+            {"text": "watts", "start": 1.10, "end": 1.40, "duration": 0.30, "probability": 0.89},
+            {"text": "gera", "start": 1.40, "end": 1.65, "duration": 0.25, "probability": 0.95},
+            {"text": "2", "start": 1.65, "end": 1.85, "duration": 0.20, "probability": 0.91},
+            {"text": ",2", "start": 1.85, "end": 2.15, "duration": 0.30, "probability": 0.82},
+            {"text": "kW", "start": 2.15, "end": 2.45, "duration": 0.30, "probability": 0.84},
+            {"text": "hora", "start": 2.45, "end": 2.75, "duration": 0.30, "probability": 0.88},
+            {"text": "por", "start": 2.75, "end": 2.95, "duration": 0.20, "probability": 0.97},
+            {"text": "dia,", "start": 2.95, "end": 3.25, "duration": 0.30, "probability": 0.96},
+            {"text": "com", "start": 3.25, "end": 3.45, "duration": 0.20, "probability": 0.96},
+            {"text": "85", "start": 3.45, "end": 3.85, "duration": 0.40, "probability": 0.93},
+            {"text": "por", "start": 3.85, "end": 4.00, "duration": 0.15, "probability": 0.94},
+            {"text": "cento", "start": 4.00, "end": 4.25, "duration": 0.25, "probability": 0.95},
+            {"text": "de", "start": 4.25, "end": 4.40, "duration": 0.15, "probability": 0.97},
+            {"text": "eficiência", "start": 4.40, "end": 4.95, "duration": 0.55, "probability": 0.93},
+            {"text": "e", "start": 4.95, "end": 5.05, "duration": 0.10, "probability": 0.96},
+            {"text": "1.500", "start": 5.05, "end": 5.55, "duration": 0.50, "probability": 0.90},
+            {"text": "reais.", "start": 5.55, "end": 5.95, "duration": 0.40, "probability": 0.94},
+        ]
+
+        cov_rep = generate_voice.evaluate_whisper_alignment(
+            whisper_real,
+            text_spoken,
+            audio_duration_sec=6.1,
+            min_whisper_prob=0.70,
+            min_coverage=0.90,
+            max_drift_sec=1.5,
+        )
+        self.assertTrue(cov_rep["passed"], f"Esperava aprovação na amostra 11 normalizada: {cov_rep}")
+        self.assertAlmostEqual(cov_rep["coverage"], 1.0, places=4)
+
+        aligned, unmatched = generate_voice.align_whisper_words_to_script(whisper_real, script_text)
+        self.assertEqual(unmatched, [])
+        self.assertEqual(
+            [w["text"] for w in aligned],
+            script_text.split(),
+        )
+        # "2,2" colapsa "2" + ",2" com probabilidade conservadora min(0.91, 0.82) = 0.82
+        idx_22 = script_text.split().index("2,2")
+        self.assertAlmostEqual(float(aligned[idx_22]["start"]), 1.65, places=3)
+        self.assertAlmostEqual(float(aligned[idx_22]["end"]), 2.15, places=3)
+        self.assertAlmostEqual(float(aligned[idx_22]["probability"]), 0.82, places=3)
+        # "kWh" colapsa "kW" + "hora"
+        idx_kwh = script_text.split().index("kWh")
+        self.assertAlmostEqual(float(aligned[idx_kwh]["start"]), 2.15, places=3)
+        self.assertAlmostEqual(float(aligned[idx_kwh]["end"]), 2.75, places=3)
+        # "550W" mescla "550" + "watts"
+        idx_550w = script_text.split().index("550W")
+        self.assertAlmostEqual(float(aligned[idx_550w]["start"]), 0.60, places=3)
+        self.assertAlmostEqual(float(aligned[idx_550w]["end"]), 1.40, places=3)
+        # "85%" mescla "85" + "por" + "cento"
+        idx_85 = script_text.split().index("85%")
+        self.assertAlmostEqual(float(aligned[idx_85]["start"]), 3.45, places=3)
+        self.assertAlmostEqual(float(aligned[idx_85]["end"]), 4.25, places=3)
+
+    def test_ptbr_canon_guards_verb_e_article_a_and_decimals(self) -> None:
+        # Verbo "é" acentuado não pode fundir "duzentos é um" em "201"
+        keys_verb = [c[0] for c in generate_voice._canonicalize_token_stream("duzentos é um exemplo".split())]
+        self.assertEqual(keys_verb, ["200", "e", "1", "exemplo"])
+
+        # Artigo "a" não deve colidir com "amperes" fora de contexto numérico
+        keys_amp = [c[0] for c in generate_voice._canonicalize_token_stream("10 amperes na placa".split())]
+        self.assertEqual(keys_amp, ["10", "a", "na", "placa"])
+
+        # Decimal falado com zero ("dois vírgula zero cinco") e separado por 3 tokens ("2" "," "2")
+        keys_dec = [c[0] for c in generate_voice._canonicalize_token_stream("dois vírgula zero cinco".split())]
+        self.assertEqual(keys_dec, ["2.05"])
+        keys_split3 = [c[0] for c in generate_voice._canonicalize_token_stream(["2", ",", "2"])]
+        self.assertEqual(keys_split3, ["2.2"])
+
+    def test_requirements_optional_pins_pyav_and_runtime_error_is_actionable(self) -> None:
+        req_text = (REPO_ROOT / "requirements-optional.txt").read_text(encoding="utf-8")
+        self.assertIn("faster-whisper>=1.1.0", req_text)
+        self.assertIn("av>=11,<13", req_text)
+
+        import types
+
+        class BrokenPyAVModel:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def transcribe(self, *args, **kwargs):
+                raise TypeError("open() got an unexpected keyword argument 'metadata_errors'")
+
+        fake_mod = types.SimpleNamespace(WhisperModel=BrokenPyAVModel)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            wav = Path(tmpdir) / "a.wav"
+            wav.write_bytes(b"RIFF")
+            with mock.patch.dict(sys.modules, {"faster_whisper": fake_mod}):
+                with self.assertRaises(RuntimeError) as ctx:
+                    generate_voice.transcribe_words_whisper_strict(wav, model_name="base")
+        self.assertIn("av>=11,<13", str(ctx.exception))
+        self.assertIn("metadata_errors", str(ctx.exception))
 
     def test_muse_end_to_end_real_ffmpeg_and_manifest_provenance(self) -> None:
         ffmpeg = common.find_ffmpeg()

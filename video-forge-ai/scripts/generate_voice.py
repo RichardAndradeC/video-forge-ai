@@ -211,10 +211,328 @@ def _normalize_sha256_value(raw: str) -> str:
     return val
 
 
+def _strip_accents_lower(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", text or "")
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower()
+
+
 def _norm_match_token(tok: str) -> str:
-    nfkd = unicodedata.normalize("NFKD", tok or "")
-    ascii_str = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
-    return re.sub(r"[^\w]", "", ascii_str).lower()
+    return re.sub(r"[^\w]", "", _strip_accents_lower(tok))
+
+
+_PT_UNITS: dict[str, int] = {
+    "zero": 0,
+    "um": 1,
+    "uma": 1,
+    "dois": 2,
+    "duas": 2,
+    "tres": 3,
+    "quatro": 4,
+    "cinco": 5,
+    "seis": 6,
+    "sete": 7,
+    "oito": 8,
+    "nove": 9,
+}
+_PT_TEENS: dict[str, int] = {
+    "dez": 10,
+    "onze": 11,
+    "doze": 12,
+    "treze": 13,
+    "catorze": 14,
+    "quatorze": 14,
+    "quinze": 15,
+    "dezesseis": 16,
+    "dezasseis": 16,
+    "dezessete": 17,
+    "dezassete": 17,
+    "dezoito": 18,
+    "dezenove": 19,
+    "dezanove": 19,
+}
+_PT_TENS: dict[str, int] = {
+    "vinte": 20,
+    "trinta": 30,
+    "quarenta": 40,
+    "cinquenta": 50,
+    "sessenta": 60,
+    "setenta": 70,
+    "oitenta": 80,
+    "noventa": 90,
+}
+_PT_HUNDREDS: dict[str, int] = {
+    "cem": 100,
+    "cento": 100,
+    "duzentos": 200,
+    "duzentas": 200,
+    "trezentos": 300,
+    "trezentas": 300,
+    "quatrocentos": 400,
+    "quatrocentas": 400,
+    "quinhentos": 500,
+    "quinhentas": 500,
+    "seiscentos": 600,
+    "seiscentas": 600,
+    "setecentos": 700,
+    "setecentas": 700,
+    "oitocentos": 800,
+    "oitocentas": 800,
+    "novecentos": 900,
+    "novecentas": 900,
+}
+_PT_MULTIPLIERS: dict[str, int] = {
+    "mil": 1_000,
+    "milhao": 1_000_000,
+    "milhoes": 1_000_000,
+    "bilhao": 1_000_000_000,
+    "bilhoes": 1_000_000_000,
+}
+_PT_NUMBER_WORDS: set[str] = (
+    set(_PT_UNITS) | set(_PT_TEENS) | set(_PT_TENS) | set(_PT_HUNDREDS) | set(_PT_MULTIPLIERS)
+)
+_DECIMAL_WORDS: set[str] = {"virgula", "ponto"}
+
+# Padrões mais longos primeiro; `require_prev_number=True` evita colisão com artigos/letras soltas (ex.: "a").
+_UNIT_PATTERNS: list[tuple[tuple[str, ...], str, bool]] = [
+    (("eme", "pe", "pe", "te"), "mppt", False),
+    (("m", "p", "p", "t"), "mppt", False),
+    (("quilowatts", "hora"), "kwh", False),
+    (("quilowatts", "horas"), "kwh", False),
+    (("quilowatt", "hora"), "kwh", False),
+    (("quilowatt", "horas"), "kwh", False),
+    (("kilowatts", "hora"), "kwh", False),
+    (("kilowatts", "horas"), "kwh", False),
+    (("kilowatt", "hora"), "kwh", False),
+    (("kilowatt", "horas"), "kwh", False),
+    (("kw", "horas"), "kwh", False),
+    (("kw", "hora"), "kwh", False),
+    (("kw", "h"), "kwh", False),
+    (("quilowatthora",), "kwh", False),
+    (("kilowatthora",), "kwh", False),
+    (("quilowatts", "pico"), "kwp", False),
+    (("quilowatt", "pico"), "kwp", False),
+    (("kilowatts", "pico"), "kwp", False),
+    (("kilowatt", "pico"), "kwp", False),
+    (("kw", "pico"), "kwp", False),
+    (("kw", "p"), "kwp", False),
+    (("quilowatts",), "kw", False),
+    (("quilowatt",), "kw", False),
+    (("kilowatts",), "kw", False),
+    (("kilowatt",), "kw", False),
+    (("watts", "horas"), "wh", False),
+    (("watts", "hora"), "wh", False),
+    (("watt", "hora"), "wh", False),
+    (("w", "hora"), "wh", False),
+    (("w", "h"), "wh", False),
+    (("watts", "pico"), "wp", False),
+    (("watt", "pico"), "wp", False),
+    (("w", "pico"), "wp", False),
+    (("watts",), "w", False),
+    (("watt",), "w", False),
+    (("volts",), "v", False),
+    (("volt",), "v", False),
+    (("amperes", "hora"), "ah", False),
+    (("ampere", "hora"), "ah", False),
+    (("amperes",), "a", True),
+    (("ampere",), "a", True),
+    (("hertz",), "hz", False),
+    (("por", "cento"), "%", False),
+    (("porcento",), "%", False),
+    (("metros", "quadrados"), "m2", False),
+    (("metro", "quadrado"), "m2", False),
+    (("m", "2"), "m2", True),
+    (("metros", "cubicos"), "m3", False),
+    (("metro", "cubico"), "m3", False),
+    (("m", "3"), "m3", True),
+    (("litros",), "l", True),
+    (("litro",), "l", True),
+    (("quilogramas",), "kg", False),
+    (("quilograma",), "kg", False),
+    (("quilos",), "kg", False),
+    (("quilo",), "kg", False),
+    (("quilometros",), "km", False),
+    (("quilometro",), "km", False),
+    (("centimetros",), "cm", False),
+    (("centimetro",), "cm", False),
+    (("milimetros",), "mm", False),
+    (("milimetro",), "mm", False),
+    (("graus", "celsius"), "c", True),
+    (("grau", "celsius"), "c", True),
+]
+
+_SUBTOKEN_RE = re.compile(r"\d+(?:[.,]\d+)+|\d+|[a-zà-ÿ]+|%|[.,]")
+_NUM_KEY_RE = re.compile(r"^\d+(?:\.\d+)?$")
+
+
+def _normalize_digit_number(raw: str) -> str:
+    val = raw.strip()
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", val):
+        return val.replace(".", "")
+    if re.fullmatch(r"\d+(?:,\d+)+", val):
+        if val.count(",") == 1:
+            whole, frac = val.split(",", 1)
+            frac_clean = frac.rstrip("0")
+            return f"{whole}.{frac_clean}" if frac_clean else whole
+        return val.replace(",", "")
+    if re.fullmatch(r"\d+\.\d+", val):
+        whole, frac = val.split(".", 1)
+        frac_clean = frac.rstrip("0")
+        return f"{whole}.{frac_clean}" if frac_clean else whole
+    return val
+
+
+def _format_decimal_str(whole: int, frac_digits: str) -> str:
+    frac_clean = frac_digits.rstrip("0")
+    return f"{whole}.{frac_clean}" if frac_clean else str(whole)
+
+
+def _split_raw_tokens_with_indices(raw_tokens: list[str]) -> list[tuple[str, int, str]]:
+    """Retorna `(subtoken_sem_acento, idx_orig, subtoken_minusculo_com_acento)`."""
+    sub: list[tuple[str, int, str]] = []
+    for idx, tok in enumerate(raw_tokens):
+        low = str(tok or "").lower().replace("²", "2").replace("³", "3")
+        for m in _SUBTOKEN_RE.findall(low):
+            sub.append((_strip_accents_lower(m), idx, m))
+    return sub
+
+
+def _parse_pt_int_subtokens(sub: list[tuple[str, int, str]], start: int) -> tuple[int, int] | None:
+    """Consome uma frase numérica inteira em pt-BR a partir de `start`."""
+    total = 0
+    current = 0
+    pos = start
+    consumed = False
+    n = len(sub)
+    while pos < n:
+        w, _, raw_w = sub[pos]
+        if raw_w == "e":
+            if consumed and pos + 1 < n and sub[pos + 1][0] in _PT_NUMBER_WORDS:
+                pos += 1
+                continue
+            break
+        if w in _PT_UNITS:
+            current += _PT_UNITS[w]
+            consumed = True
+            pos += 1
+        elif w in _PT_TEENS:
+            current += _PT_TEENS[w]
+            consumed = True
+            pos += 1
+        elif w in _PT_TENS:
+            current += _PT_TENS[w]
+            consumed = True
+            pos += 1
+        elif w in _PT_HUNDREDS:
+            current += _PT_HUNDREDS[w]
+            consumed = True
+            pos += 1
+        elif w in _PT_MULTIPLIERS:
+            mult = _PT_MULTIPLIERS[w]
+            if current == 0:
+                current = 1
+            total += current * mult
+            current = 0
+            consumed = True
+            pos += 1
+        else:
+            break
+    if not consumed:
+        return None
+    return total + current, pos
+
+
+def _consume_pt_number_subtokens(sub: list[tuple[str, int, str]], start: int) -> tuple[str, int] | None:
+    """Converte dígitos (incl. `'2' ',2'` / `'2' ',' '2'`) ou extenso pt-BR para chave canônica."""
+    n = len(sub)
+    tok = sub[start][0]
+
+    # 1) Número já em dígitos (eventualmente separado por ',' ou '.' em tokens vizinhos)
+    if re.fullmatch(r"\d+(?:[.,]\d+)*", tok):
+        base = _normalize_digit_number(tok)
+        end = start + 1
+        if (
+            "." not in base
+            and end + 1 < n
+            and sub[end][0] in {",", "."}
+            and sub[end + 1][0].isdigit()
+        ):
+            frac = sub[end + 1][0]
+            # Milhar separado: ex. "1" "." "500" -> "1500"
+            if sub[end][0] == "." and len(frac) == 3 and len(base) <= 3:
+                return f"{base}{frac}", end + 2
+            return _format_decimal_str(int(base), frac), end + 2
+        return base, end
+
+    # 2) Número por extenso em pt-BR (incl. "dois virgula dois" / "dois virgula zero cinco")
+    if tok not in _PT_NUMBER_WORDS:
+        return None
+    parsed = _parse_pt_int_subtokens(sub, start)
+    if parsed is None:
+        return None
+    whole, pos = parsed
+    if pos + 1 < n and sub[pos][0] in _DECIMAL_WORDS:
+        frac_start = pos + 1
+        # Sequência de dígitos individuais ("zero cinco" -> "05")
+        f_pos = frac_start
+        digit_parts: list[str] = []
+        while f_pos < n and sub[f_pos][0] in _PT_UNITS:
+            digit_parts.append(str(_PT_UNITS[sub[f_pos][0]]))
+            f_pos += 1
+        if digit_parts:
+            return _format_decimal_str(whole, "".join(digit_parts)), f_pos
+        frac_parsed = _parse_pt_int_subtokens(sub, frac_start)
+        if frac_parsed is not None:
+            frac_val, f_end = frac_parsed
+            return _format_decimal_str(whole, str(frac_val)), f_end
+    return str(whole), pos
+
+
+def _canonicalize_token_stream(raw_tokens: list[str]) -> list[tuple[str, int, int]]:
+    """Transforma tokens crus em `(chave_canônica, idx_orig_inicio, idx_orig_fim_excl)`.
+
+    Normaliza números por extenso pt-BR, decimais divididos pelo Whisper (`"2" ",2"`),
+    e unidades/siglas (`"quilowatts-hora"` ↔ `"kW hora"` ↔ `"kWh"`), preservando o span
+    de índices originais para colapso exato na legenda.
+    """
+    sub = _split_raw_tokens_with_indices(raw_tokens)
+    out: list[tuple[str, int, int]] = []
+    i = 0
+    n = len(sub)
+    while i < n:
+        tok, orig_idx, _ = sub[i]
+        if tok in {",", "."}:
+            i += 1
+            continue
+
+        prev_is_num = bool(out and _NUM_KEY_RE.match(out[-1][0]))
+
+        # Unidades/siglas primeiro (evita tratar "m2" como "m" + "2" ou "kw" separado de "hora")
+        matched_unit = False
+        for pat, canon_unit, req_num in _UNIT_PATTERNS:
+            if req_num and not prev_is_num:
+                continue
+            plen = len(pat)
+            if i + plen <= n and tuple(sub[i + k][0] for k in range(plen)) == pat:
+                orig_end = sub[i + plen - 1][1] + 1
+                out.append((canon_unit, orig_idx, orig_end))
+                i += plen
+                matched_unit = True
+                break
+        if matched_unit:
+            continue
+
+        # Números (dígitos ou extenso pt-BR)
+        num_res = _consume_pt_number_subtokens(sub, i)
+        if num_res is not None:
+            canon_num, next_i = num_res
+            orig_end = sub[next_i - 1][1] + 1
+            out.append((canon_num, orig_idx, orig_end))
+            i = next_i
+            continue
+
+        out.append((tok, orig_idx, orig_idx + 1))
+        i += 1
+    return out
 
 
 def resolve_muse_paths(
@@ -402,7 +720,15 @@ def transcribe_words_whisper_strict(
             "'pip install faster-whisper' ou rode explicitamente com --engine edge."
         ) from exc
     model = WhisperModel(eff_model, device="cpu", compute_type="int8")
-    segments, _ = model.transcribe(str(wav_path), language="pt", word_timestamps=True)
+    try:
+        segments, _ = model.transcribe(str(wav_path), language="pt", word_timestamps=True)
+    except TypeError as exc:
+        if "metadata_errors" in str(exc):
+            raise RuntimeError(
+                "Incompatibilidade entre faster-whisper e PyAV (PyAV 19+ removeu 'metadata_errors' "
+                "de av.open()). Fixe uma versão compatível: pip install \"av>=11,<13\"."
+            ) from exc
+        raise
     words = _extract_whisper_words(segments)
     if not words:
         raise RuntimeError(f"faster-whisper ({eff_model}) não reconheceu palavras em {wav_path}.")
@@ -418,17 +744,23 @@ def evaluate_whisper_alignment(
     min_coverage: float = 0.90,
     max_drift_sec: float = 1.5,
 ) -> dict[str, Any]:
-    """Avalia cobertura contra `text_spoken`, confiança média e drift final do Whisper."""
-    spoken_norm = [n for n in (_norm_match_token(t) for t in str(text_spoken or "").split()) if n]
-    whisper_norm = [n for n in (_norm_match_token(str(w.get("text", ""))) for w in whisper_words) if n]
-    if not spoken_norm:
+    """Avalia cobertura canônica contra `text_spoken`, confiança média e drift final do Whisper.
+
+    Usa equivalência numérica e de unidades/siglas pt-BR para não reprovar quando o Whisper
+    transcreve números/unidades falados em dígitos/siglas (ex.: `'quinhentos e cinquenta'` ↔ `'550'`).
+    """
+    spoken_raw_tokens = str(text_spoken or "").split()
+    whisper_raw_tokens = [str(w.get("text", "")) for w in whisper_words]
+    spoken_canon = [c[0] for c in _canonicalize_token_stream(spoken_raw_tokens)]
+    whisper_canon = [c[0] for c in _canonicalize_token_stream(whisper_raw_tokens)]
+    if not spoken_canon:
         raise ValueError("text_spoken não possui palavras alfanuméricas válidas para validar cobertura.")
     if not whisper_words:
         raise ValueError("Lista de palavras do faster-whisper está vazia.")
 
-    matcher = difflib.SequenceMatcher(a=spoken_norm, b=whisper_norm, autojunk=False)
+    matcher = difflib.SequenceMatcher(a=spoken_canon, b=whisper_canon, autojunk=False)
     matched = sum(block.size for block in matcher.get_matching_blocks())
-    coverage = matched / len(spoken_norm)
+    coverage = matched / len(spoken_canon)
 
     probs = [float(w["probability"]) for w in whisper_words if isinstance(w.get("probability"), (int, float))]
     avg_prob = (sum(probs) / len(probs)) if probs else None
@@ -447,8 +779,10 @@ def evaluate_whisper_alignment(
 
     return {
         "passed": len(failures) == 0,
-        "spoken_tokens": len(spoken_norm),
-        "whisper_tokens": len(whisper_norm),
+        "spoken_tokens": len(spoken_canon),
+        "spoken_tokens_raw": len(spoken_raw_tokens),
+        "whisper_tokens": len(whisper_canon),
+        "whisper_tokens_raw": len(whisper_raw_tokens),
         "matched_tokens": matched,
         "coverage": round(coverage, 4),
         "avg_probability": round(avg_prob, 4) if avg_prob is not None else None,
@@ -458,60 +792,156 @@ def evaluate_whisper_alignment(
     }
 
 
+def _collapse_whisper_span_to_token(text: str, w_span: list[dict[str, Any]]) -> dict[str, float | str]:
+    start = float(w_span[0]["start"])
+    end = max(start + 0.05, float(w_span[-1]["end"]))
+    entry: dict[str, float | str] = {
+        "text": text,
+        "start": round(start, 4),
+        "end": round(end, 4),
+        "duration": round(end - start, 4),
+    }
+    span_probs = [
+        float(w["probability"])
+        for w in w_span
+        if isinstance(w.get("probability"), (int, float))
+    ]
+    if span_probs:
+        entry["probability"] = round(min(span_probs), 4)
+    return entry
+
+
 def align_whisper_words_to_script(
     whisper_words: list[dict[str, Any]],
     script_text: str,
 ) -> tuple[list[dict[str, float | str]], list[dict[str, Any]]]:
-    """Alinha saída do Whisper ao roteiro de legenda via `SequenceMatcher` (nunca por posição pura).
+    """Alinha saída do Whisper ao roteiro de legenda via stream canônico + `SequenceMatcher`.
 
-    Regras conservadoras:
-    - `equal`: usa o token do roteiro com timestamp/probability do Whisper.
-    - `replace` 1:1 (mesmo nº de tokens): usa os tokens do roteiro com os respectivos timestamps.
-    - `replace` 1:N (ex.: `'2,2'` ← `'dois vírgula dois'`): colapsa o span em 1 token usando
-      `start` do primeiro, `end` do último e `min(probability)` do span.
-    - Demais divergências (`replace` M:N desigual, `insert`, `delete`): mantém os tokens falados
-      reais (sem inventar timestamps nem deslizar o restante) e registra em `unmatched_spans`.
+    Normaliza números pt-BR, decimais divididos (`"2" ",2"`) e unidades/siglas (`"kW hora"` ↔ `"kWh"`),
+    colapsando spans equivalentes sem deslocar os tokens seguintes. Em divergências realmente
+    incompatíveis (M:N desiguais, inserções, omissões), mantém os tokens falados reais e
+    registra em `unmatched_spans`.
     """
     script_tokens = canonicalize_script_text(script_text).split()
-    script_norm = [_norm_match_token(t) for t in script_tokens]
-    whisper_norm = [_norm_match_token(str(w.get("text", ""))) for w in whisper_words]
+    whisper_raw_tokens = [str(w.get("text", "")) for w in whisper_words]
+    script_canon = _canonicalize_token_stream(script_tokens)
+    whisper_canon = _canonicalize_token_stream(whisper_raw_tokens)
+
+    script_keys = [c[0] for c in script_canon]
+    whisper_keys = [c[0] for c in whisper_canon]
+
+    # Converte opcodes canônicos em registros de spans originais `[s_start, s_end) ↔ [w_start, w_end)`
+    records: list[list[Any]] = []
+    matcher = difflib.SequenceMatcher(a=script_keys, b=whisper_keys, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                _, ss, se = script_canon[i1 + k]
+                _, ws, we = whisper_canon[j1 + k]
+                records.append(["equal", ss, se, ws, we])
+        else:
+            ss = script_canon[i1][1] if i2 > i1 else None
+            se = script_canon[i2 - 1][2] if i2 > i1 else None
+            ws = whisper_canon[j1][1] if j2 > j1 else None
+            we = whisper_canon[j2 - 1][2] if j2 > j1 else None
+            records.append([tag, ss, se, ws, we])
+
+    # Mescla registros adjacentes que compartilham o mesmo token original (ex.: "550W" ou "85%")
+    merged: list[list[Any]] = []
+    for rec in records:
+        if not merged:
+            merged.append(rec)
+            continue
+        prev = merged[-1]
+        s_overlap = (
+            prev[1] is not None
+            and rec[1] is not None
+            and rec[1] < prev[2]
+        )
+        w_overlap = (
+            prev[3] is not None
+            and rec[3] is not None
+            and rec[3] < prev[4]
+        )
+        if s_overlap or w_overlap:
+            prev[0] = "equal" if (prev[0] == "equal" and rec[0] == "equal") else "replace"
+            if prev[1] is None:
+                prev[1], prev[2] = rec[1], rec[2]
+            elif rec[1] is not None:
+                prev[1] = min(prev[1], rec[1])
+                prev[2] = max(prev[2], rec[2])
+            if prev[3] is None:
+                prev[3], prev[4] = rec[3], rec[4]
+            elif rec[3] is not None:
+                prev[3] = min(prev[3], rec[3])
+                prev[4] = max(prev[4], rec[4])
+        else:
+            merged.append(rec)
 
     aligned: list[dict[str, float | str]] = []
     unmatched: list[dict[str, Any]] = []
 
-    matcher = difflib.SequenceMatcher(a=script_norm, b=whisper_norm, autojunk=False)
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        s_span = script_tokens[i1:i2]
-        w_span = whisper_words[j1:j2]
+    for tag, ss, se, ws, we in merged:
+        s_span = script_tokens[ss:se] if (ss is not None and se is not None) else []
+        w_span = whisper_words[ws:we] if (ws is not None and we is not None) else []
 
         if tag == "equal":
-            for s_tok, w_item in zip(s_span, w_span):
-                entry = dict(w_item)
-                entry["text"] = s_tok
-                aligned.append(entry)
+            if len(s_span) == 1 and w_span:
+                aligned.append(_collapse_whisper_span_to_token(s_span[0], w_span))
+            elif len(s_span) == len(w_span):
+                for s_tok, w_item in zip(s_span, w_span):
+                    entry = dict(w_item)
+                    entry["text"] = s_tok
+                    aligned.append(entry)
+            elif len(s_span) > 1 and len(w_span) == 1:
+                # Ex.: roteiro ["2,2", "kWh"] e Whisper ["2,2kWh"] (1 token único)
+                start = float(w_span[0]["start"])
+                end = max(start + 0.05 * len(s_span), float(w_span[0]["end"]))
+                step = (end - start) / len(s_span)
+                prob = w_span[0].get("probability")
+                for idx_s, s_tok in enumerate(s_span):
+                    ws_i = start + idx_s * step
+                    we_i = end if idx_s == len(s_span) - 1 else (start + (idx_s + 1) * step)
+                    entry_s: dict[str, float | str] = {
+                        "text": s_tok,
+                        "start": round(ws_i, 4),
+                        "end": round(we_i, 4),
+                        "duration": round(we_i - ws_i, 4),
+                    }
+                    if isinstance(prob, (int, float)):
+                        entry_s["probability"] = round(float(prob), 4)
+                    aligned.append(entry_s)
+            elif s_span and w_span:
+                # Caso raro M:N equivalente (ex.: "550 W" ↔ "550W") — distribui proporcionalmente pelo span
+                start = float(w_span[0]["start"])
+                end = max(start + 0.05 * len(s_span), float(w_span[-1]["end"]))
+                step = (end - start) / len(s_span)
+                span_probs = [
+                    float(w["probability"])
+                    for w in w_span
+                    if isinstance(w.get("probability"), (int, float))
+                ]
+                min_prob = round(min(span_probs), 4) if span_probs else None
+                for idx_s, s_tok in enumerate(s_span):
+                    ws_i = start + idx_s * step
+                    we_i = end if idx_s == len(s_span) - 1 else (start + (idx_s + 1) * step)
+                    entry_eq: dict[str, float | str] = {
+                        "text": s_tok,
+                        "start": round(ws_i, 4),
+                        "end": round(we_i, 4),
+                        "duration": round(we_i - ws_i, 4),
+                    }
+                    if min_prob is not None:
+                        entry_eq["probability"] = min_prob
+                    aligned.append(entry_eq)
         elif tag == "replace":
             if len(s_span) == len(w_span):
                 for s_tok, w_item in zip(s_span, w_span):
                     entry = dict(w_item)
                     entry["text"] = s_tok
                     aligned.append(entry)
-            elif len(s_span) == 1 and len(w_span) >= 1:
-                start = float(w_span[0]["start"])
-                end = max(start + 0.05, float(w_span[-1]["end"]))
-                entry_c: dict[str, float | str] = {
-                    "text": s_span[0],
-                    "start": round(start, 4),
-                    "end": round(end, 4),
-                    "duration": round(end - start, 4),
-                }
-                span_probs = [
-                    float(w["probability"])
-                    for w in w_span
-                    if isinstance(w.get("probability"), (int, float))
-                ]
-                if span_probs:
-                    entry_c["probability"] = round(min(span_probs), 4)
-                aligned.append(entry_c)
+            elif len(s_span) == 1 and w_span:
+                aligned.append(_collapse_whisper_span_to_token(s_span[0], w_span))
             else:
                 for w_item in w_span:
                     aligned.append(dict(w_item))

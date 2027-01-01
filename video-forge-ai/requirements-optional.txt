@@ -4,6 +4,7 @@ curl_cffi>=0.7.4
 
 # Transcrição local e alinhamento temporal de alta precisão
 faster-whisper>=1.1.0
+av>=11,<13  # PyAV 19+ removeu metadata_errors de av.open(), quebrando faster-whisper<=1.2.1
 # whisperx  # Opcional (instale separadamente devido ao PyTorch/CUDA)
 
 # Detecção automática de cortes de cena e avaliação avançada de nitidez
