@@ -232,6 +232,29 @@ def read_render_manifest(video_path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _read_voice_provenance(words_path: str | None) -> dict[str, str]:
+    """Extrai `voice_engine` e `voice_id` de `palavras.json` se existir e for válido."""
+    if not words_path:
+        return {}
+    wp = Path(words_path)
+    if not wp.is_file():
+        return {}
+    try:
+        data = load_json(wp)
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    prov: dict[str, str] = {}
+    engine = str(data.get("engine") or "").strip()
+    voice_id = str(data.get("voice") or "").strip()
+    if engine:
+        prov["voice_engine"] = engine
+    if voice_id:
+        prov["voice_id"] = voice_id
+    return prov
+
+
 def write_render_manifest(
     video_path: Path,
     *,
@@ -256,6 +279,7 @@ def write_render_manifest(
     }
     if source:
         payload["source"] = source
+    payload.update(_read_voice_provenance(words))
     if extra:
         payload.update(extra)
     mp = render_manifest_path(video_path)
