@@ -443,6 +443,61 @@
     const _proj = new THREE.Vector3();
     const _box = new THREE.Box3();
     const _center = new THREE.Vector3();
+    const _upAxis = new THREE.Vector3(0, 1, 0);
+    const _segDir = new THREE.Vector3();
+    const _segQuat = new THREE.Quaternion();
+    const _worldPos = new THREE.Vector3();
+
+    // Asset loader offline via rota interceptada (./assets/...) com cache e rejeição explícita
+    const ASSET_URL_MAP = CFG.assetUrlMap || {};
+    const textureLoader = new THREE.TextureLoader();
+    const textureCache = new Map(); // url -> Promise<THREE.Texture>
+    const pendingTexturePromises = [];
+    const billboardEntries = []; // { mesh, mode: "y" | "full" }
+    const SINGLETON_DYNAMIC_TYPES = new Set([
+      "tank",
+      "first_flush",
+      "character",
+      "rain_cloud",
+      "debris_leaves",
+      "pump",
+      "drip_network"
+    ]);
+
+    function resolveAssetUrl(rawAsset) {
+      const key = String(rawAsset || "").trim();
+      if (!key) throw new Error("image_plane exige params.asset relativo.");
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(key)) {
+        throw new Error(`URL/URI externa não permitida em image_plane: "${key}".`);
+      }
+      if (Object.prototype.hasOwnProperty.call(ASSET_URL_MAP, key)) {
+        return ASSET_URL_MAP[key];
+      }
+      return `./assets/${key.replace(/^\.\//, "")}`;
+    }
+
+    function loadImageTexture(rawAsset) {
+      const url = resolveAssetUrl(rawAsset);
+      if (textureCache.has(url)) return textureCache.get(url);
+      const p = new Promise((resolve, reject) => {
+        textureLoader.load(
+          url,
+          (tex) => {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.anisotropy = maxAniso;
+            tex.needsUpdate = true;
+            resolve(tex);
+          },
+          undefined,
+          (err) => {
+            reject(new Error(`Falha ao carregar textura image_plane "${url}": ${err && err.message ? err.message : String(err)}`));
+          }
+        );
+      });
+      textureCache.set(url, p);
+      pendingTexturePromises.push(p);
+      return p;
+    }
 
     // Dynamic handles updated inside renderAt(t)
     const dynamicHandles = {
@@ -967,6 +1022,100 @@
         g.add(mkMesh(new THREE.BoxGeometry(0.4, 2.2, 0.4), mat, 1.0, 1.1, 0));
         g.add(mkMesh(new THREE.BoxGeometry(2.6, 0.4, 0.5), mat, 0, 2.2, 0));
         return g;
+      },
+
+      image_plane(spec) {
+        const g = new THREE.Group();
+        const params = spec.params || {};
+        const rawAsset = params.asset;
+        const w = Math.max(0.05, Number(params.width ?? 2.2));
+        const hasExplicitH = params.height !== undefined && params.height !== null;
+        const initH = hasExplicitH ? Math.max(0.05, Number(params.height)) : w;
+        const centerY = Boolean(params.center_y);
+        const alphaTest = params.alpha_test !== undefined ? clamp(Number(params.alpha_test), 0, 0.99) : 0.05;
+        const useTransparent = params.transparent !== undefined ? Boolean(params.transparent) : alphaTest <= 0;
+        const doubleSide = params.double_side !== undefined ? Boolean(params.double_side) : true;
+        const rawBillboard = params.billboard;
+        const billboardMode = rawBillboard === "full" ? "full" : (rawBillboard === true || rawBillboard === "y" ? "y" : null);
+
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0xFFFFFF,
+          side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+          alphaTest: alphaTest > 0 ? alphaTest : 0,
+          transparent: useTransparent,
+          depthWrite: !useTransparent
+        });
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, initH), mat);
+        mesh.position.set(0, centerY ? 0 : initH * 0.5, 0);
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        g.add(mesh);
+
+        if (billboardMode) {
+          billboardEntries.push({ mesh, mode: billboardMode });
+        }
+
+        const texPromise = loadImageTexture(rawAsset).then((tex) => {
+          mat.map = tex;
+          mat.needsUpdate = true;
+          if (!hasExplicitH && tex.image && tex.image.width > 0 && tex.image.height > 0) {
+            const aspect = tex.image.height / tex.image.width;
+            const autoH = Math.max(0.05, w * aspect);
+            mesh.geometry.dispose();
+            mesh.geometry = new THREE.PlaneGeometry(w, autoH);
+            mesh.position.y = centerY ? 0 : autoH * 0.5;
+          }
+          return tex;
+        });
+        pendingTexturePromises.push(texPromise);
+        return g;
+      },
+
+      pipe_run(spec) {
+        const g = new THREE.Group();
+        const params = spec.params || {};
+        const pts = Array.isArray(params.points) ? params.points : [];
+        if (pts.length < 2) {
+          throw new Error(`pipe_run "${spec.id || "?"}" exige params.points com ao menos 2 pontos [x,y,z].`);
+        }
+        const radius = Number(params.radius ?? 0.12);
+        if (!Number.isFinite(radius) || radius <= 0) {
+          throw new Error(`pipe_run "${spec.id || "?"}" exige params.radius > 0.`);
+        }
+        const radialSegs = Math.max(6, Math.min(32, Math.round(Number(params.radial_segments ?? 12))));
+        const capEnds = params.cap_ends !== undefined ? Boolean(params.cap_ends) : true;
+        const mat = new THREE.MeshStandardMaterial({
+          color: spec.color || "#6B7785",
+          metalness: Number(spec.metalness ?? 0.55),
+          roughness: Number(spec.roughness ?? 0.36)
+        });
+        const jointGeo = new THREE.SphereGeometry(radius * 1.02, radialSegs, 8);
+
+        for (let i = 0; i < pts.length - 1; i++) {
+          const p0 = pts[i];
+          const p1 = pts[i + 1];
+          _vA.set(Number(p0[0]), Number(p0[1]), Number(p0[2]));
+          _vB.set(Number(p1[0]), Number(p1[1]), Number(p1[2]));
+          _segDir.subVectors(_vB, _vA);
+          const len = _segDir.length();
+          if (!Number.isFinite(len) || len < 1e-4) {
+            throw new Error(`pipe_run "${spec.id || "?"}" segmento ${i}->${i + 1} possui comprimento zero.`);
+          }
+          _segDir.multiplyScalar(1 / len);
+          _segQuat.setFromUnitVectors(_upAxis, _segDir);
+          const seg = mkMesh(new THREE.CylinderGeometry(radius, radius, len, radialSegs), mat, 0, 0, 0);
+          seg.position.copy(_vA).add(_vB).multiplyScalar(0.5);
+          seg.quaternion.copy(_segQuat);
+          g.add(seg);
+        }
+
+        for (let i = 0; i < pts.length; i++) {
+          const isEnd = i === 0 || i === pts.length - 1;
+          if (isEnd && !capEnds) continue;
+          const pt = pts[i];
+          g.add(mkMesh(jointGeo, mat, Number(pt[0]), Number(pt[1]), Number(pt[2])));
+        }
+        return g;
       }
     };
 
@@ -984,7 +1133,7 @@
           });
         })();
 
-    const partRegistry = new Map(); // id -> { group, basePos, baseScale, birthSec, anim, animDur, hideAtSec }
+    const partRegistry = new Map(); // id -> { group, basePos, baseScale, birthSec, anim, animDur, animDelaySec, hideAtSec }
 
     for (let i = 0; i < beats.length; i++) {
       const b = beats[i];
@@ -995,7 +1144,26 @@
           throw new Error(`Tipo de peça build3d desconhecido: "${spec.type}" (peça "${spec.id}").`);
         }
         const builder = BUILDERS[spec.type];
-        const grp = builder(spec);
+        const rep = spec.params && spec.params.repeat ? spec.params.repeat : null;
+        let grp;
+        if (rep) {
+          const count = Math.round(Number(rep.count));
+          const step = Array.isArray(rep.step) ? rep.step : [0, 0, 0];
+          if (!Number.isInteger(count) || count < 1 || count > 64) {
+            throw new Error(`params.repeat.count inválido em "${spec.id}" (use inteiro 1..64).`);
+          }
+          if (count > 1 && SINGLETON_DYNAMIC_TYPES.has(spec.type)) {
+            throw new Error(`Tipo singleton "${spec.type}" ("${spec.id}") não suporta repeat.count > 1.`);
+          }
+          grp = new THREE.Group();
+          for (let k = 0; k < count; k++) {
+            const copyGrp = builder(spec);
+            copyGrp.position.set(Number(step[0] || 0) * k, Number(step[1] || 0) * k, Number(step[2] || 0) * k);
+            grp.add(copyGrp);
+          }
+        } else {
+          grp = builder(spec);
+        }
         grp.name = spec.id;
         const pos = spec.pos || [0, 0, 0];
         const rot = spec.rot || [0, 0, 0];
@@ -1011,6 +1179,7 @@
           birthSec: i === 0 ? -10 : Number(tl.trigger_time_sec ?? tl.start_sec),
           anim: spec.anim || "none",
           animDur: Math.max(0.15, Number(spec.anim_duration_sec || 0.55)),
+          animDelaySec: Math.max(0, Number(spec.anim_delay_sec || 0)),
           hideAtSec: Infinity
         });
       }
@@ -1110,7 +1279,8 @@
 
     function updateParts(t) {
       for (const rec of partRegistry.values()) {
-        if (t >= rec.hideAtSec || t < rec.birthSec) {
+        const activeBirth = rec.birthSec < 0 ? rec.birthSec : (rec.birthSec + rec.animDelaySec);
+        if (t >= rec.hideAtSec || t < activeBirth) {
           rec.group.visible = false;
           continue;
         }
@@ -1122,7 +1292,7 @@
           rec.group.scale.set(sx, sy, sz);
           continue;
         }
-        const p = clamp((t - rec.birthSec) / rec.animDur, 0, 1);
+        const p = clamp((t - activeBirth) / rec.animDur, 0, 1);
         const e = easeOutBack(p);
         const ec = easeInOutCubic(p);
         if (rec.anim === "drop") {
@@ -1247,6 +1417,13 @@
       // Active part label with strict vertical clamping above the kinetic caption zone
       const lbl = b.label;
       if (!lbl || !lbl.text) {
+        lastAnchorState = {
+          anchorMode: "none",
+          anchorVisible: false,
+          anchorInFrame: null,
+          anchorAboveCaption: null,
+          anchorNdc: null
+        };
         labelEl.style.opacity = "0";
         connLineEl.setAttribute("opacity", "0");
         connDotEl.setAttribute("opacity", "0");
@@ -1277,12 +1454,15 @@
       labelEl.style.left = "50%";
       labelEl.style.top = `${Math.round(clampedY)}px`;
 
-      // Project anchor part in screen space for clean dashed connector line
+      // Project anchor part in screen space for clean dashed connector line (compute NDC before clamp!)
       let anchorValid = false;
+      let anchorMode = "none";
       if (lbl.anchor_world && lbl.anchor_world.length === 3) {
         _proj.set(lbl.anchor_world[0], lbl.anchor_world[1], lbl.anchor_world[2]);
         anchorValid = true;
+        anchorMode = "world";
       } else if (lbl.anchor_part && partRegistry.has(lbl.anchor_part)) {
+        anchorMode = "part";
         const grp = partRegistry.get(lbl.anchor_part).group;
         if (grp.visible) {
           _box.setFromObject(grp);
@@ -1294,20 +1474,39 @@
 
       if (anchorValid) {
         _proj.project(camera);
-        const ax = clamp((_proj.x * 0.5 + 0.5) * WIDTH, 60, WIDTH - 60);
-        const ay = clamp((-_proj.y * 0.5 + 0.5) * HEIGHT, 80, CAPTION_TOP_Y - 12);
+        const rawX = (_proj.x * 0.5 + 0.5) * WIDTH;
+        const rawY = (-_proj.y * 0.5 + 0.5) * HEIGHT;
+        const inFrustumZ = _proj.z >= -1 && _proj.z <= 1;
+        const inFrame = inFrustumZ && Math.abs(_proj.x) <= 1 && Math.abs(_proj.y) <= 1;
+        const aboveCaption = inFrame && rawY <= CAPTION_TOP_Y - 12;
+        lastAnchorState = {
+          anchorMode,
+          anchorVisible: true,
+          anchorInFrame: inFrame,
+          anchorAboveCaption: aboveCaption,
+          anchorNdc: [Number(_proj.x.toFixed(4)), Number(_proj.y.toFixed(4)), Number(_proj.z.toFixed(4))]
+        };
+        const ax = clamp(rawX, 60, WIDTH - 60);
+        const ay = clamp(rawY, 80, CAPTION_TOP_Y - 12);
         const ly = Math.round(clampedY + labelH * 0.5);
         connLineEl.setAttribute("x1", String(Math.round(WIDTH * 0.5)));
         connLineEl.setAttribute("y1", String(ly));
         connLineEl.setAttribute("x2", String(Math.round(ax)));
         connLineEl.setAttribute("y2", String(Math.round(ay)));
         connLineEl.setAttribute("stroke", toneHex);
-        connLineEl.setAttribute("opacity", String(alpha * 0.92));
+        connLineEl.setAttribute("opacity", String(inFrustumZ ? alpha * 0.92 : 0));
         connDotEl.setAttribute("cx", String(Math.round(ax)));
         connDotEl.setAttribute("cy", String(Math.round(ay)));
         connDotEl.setAttribute("fill", toneHex);
-        connDotEl.setAttribute("opacity", String(alpha));
+        connDotEl.setAttribute("opacity", String(inFrustumZ ? alpha : 0));
       } else {
+        lastAnchorState = {
+          anchorMode,
+          anchorVisible: false,
+          anchorInFrame: anchorMode === "none" ? null : false,
+          anchorAboveCaption: anchorMode === "none" ? null : false,
+          anchorNdc: null
+        };
         connLineEl.setAttribute("opacity", "0");
         connDotEl.setAttribute("opacity", "0");
       }
@@ -1351,6 +1550,30 @@
       }
     }
 
+    let lastAnchorState = {
+      anchorMode: "none",
+      anchorVisible: false,
+      anchorInFrame: null,
+      anchorAboveCaption: null,
+      anchorNdc: null
+    };
+
+    function updateBillboards() {
+      if (!billboardEntries.length) return;
+      camera.updateMatrixWorld();
+      scene.updateMatrixWorld();
+      for (const entry of billboardEntries) {
+        const mesh = entry.mesh;
+        if (!mesh.parent) continue;
+        mesh.getWorldPosition(_worldPos);
+        if (entry.mode === "full") {
+          mesh.lookAt(camera.position);
+        } else {
+          mesh.lookAt(camera.position.x, _worldPos.y, camera.position.z);
+        }
+      }
+    }
+
     function renderAt(tSec) {
       const t = Math.max(0, Number(tSec || 0));
       const beatIdx = findActiveBeatIndex(t);
@@ -1358,6 +1581,7 @@
       updateCamera(beatIdx, t);
       updateDynamics(t);
       updateCharacter(beatIdx, t);
+      updateBillboards();
       renderer.render(scene, camera);
       updateOverlays(beatIdx, t);
       return true;
@@ -1366,6 +1590,9 @@
     async function prewarm() {
       if (document.fonts && document.fonts.ready) {
         await document.fonts.ready;
+      }
+      if (pendingTexturePromises.length) {
+        await Promise.all(pendingTexturePromises);
       }
       if (!isSoftwareGl && renderer.compile) {
         renderer.compile(scene, camera);
@@ -1381,7 +1608,12 @@
         labelBottom: Math.round(rect.bottom),
         captionTopY: CAPTION_TOP_Y,
         marginPx: Math.round(CAPTION_TOP_Y - rect.bottom),
-        overlapsCaption: rect.bottom > CAPTION_TOP_Y && Number(labelEl.style.opacity || 0) > 0.05
+        overlapsCaption: rect.bottom > CAPTION_TOP_Y && Number(labelEl.style.opacity || 0) > 0.05,
+        anchorMode: lastAnchorState.anchorMode,
+        anchorVisible: lastAnchorState.anchorVisible,
+        anchorInFrame: lastAnchorState.anchorInFrame,
+        anchorAboveCaption: lastAnchorState.anchorAboveCaption,
+        anchorNdc: lastAnchorState.anchorNdc
       };
     }
 

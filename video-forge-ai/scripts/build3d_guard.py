@@ -22,10 +22,12 @@ Valida um `build3d_storyboard.json` antes de acionar Playwright/WebGL ou FFmpeg:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from common import configure_utf8, load_json, validate_against_schema
@@ -73,10 +75,131 @@ VALID_PART_TYPES: frozenset[str] = frozenset(
         "drip_network",
         "rain_cloud",
         "debris_leaves",
+        "image_plane",
+        "pipe_run",
     }
 )
 
+ALLOWED_IMAGE_EXTS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+MAX_ASSET_BYTES = 4 * 1024 * 1024
+WARN_ASSET_BYTES = 2 * 1024 * 1024
+MIN_PIPE_SEGMENT_LEN = 1e-4
+MAX_REPEAT_COUNT = 64
+# Tipos que gravam handle único global em dynamicHandles (repeat > 1 sobrescreveria o handle)
+SINGLETON_DYNAMIC_PART_TYPES: frozenset[str] = frozenset(
+    {"tank", "first_flush", "character", "rain_cloud", "debris_leaves", "pump", "drip_network"}
+)
+
 URL_RE = re.compile(r"https?://", flags=re.IGNORECASE)
+URI_SCHEME_RE = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", flags=re.IGNORECASE)
+WIN_DRIVE_RE = re.compile(r"^[a-zA-Z]:[\\/]")
+
+
+def _is_finite_num(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+
+
+def _is_vec3(val: Any) -> bool:
+    return isinstance(val, list) and len(val) == 3 and all(_is_finite_num(x) for x in val)
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def collect_storyboard_assets(
+    sb: dict[str, Any],
+    storyboard_dir: Path | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, str], list[str], list[str]]:
+    """Valida e resolve assets locais referenciados por peças `image_plane`.
+
+    Retorna `(staged_assets, url_map, errors, warnings)`:
+    - `staged_assets`: lista deduplicada com `source`, `rel_posix`, `stage_rel`, `url`, `bytes`, `sha256`.
+    - `url_map`: mapeia cada string `params.asset` bruta para `./assets/<rel_posix>`.
+    - Bloqueia URLs externas, `data:`/`file://`, caminhos absolutos, `..` e symlinks escapando de `storyboard_dir`.
+    """
+    beats = sb.get("beats") if isinstance(sb.get("beats"), list) else []
+    sb_root = storyboard_dir.resolve() if storyboard_dir is not None else None
+    staged_by_rel: dict[str, dict[str, Any]] = {}
+    url_map: dict[str, str] = {}
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    for idx, b in enumerate(beats):
+        if not isinstance(b, dict):
+            continue
+        bid = str(b.get("id") or f"beat_{idx + 1}")
+        for p in b.get("parts_add") or []:
+            if not isinstance(p, dict) or str(p.get("type") or "").strip() != "image_plane":
+                continue
+            pid = str(p.get("id") or "?")
+            params = p.get("params") if isinstance(p.get("params"), dict) else {}
+            raw_asset = params.get("asset")
+            if not isinstance(raw_asset, str) or not raw_asset.strip():
+                errors.append(f"{bid}:{pid} exige params.asset relativo (png/jpg/jpeg/webp)")
+                continue
+            raw_str = raw_asset.strip()
+            if URI_SCHEME_RE.match(raw_str):
+                errors.append(f"{bid}:{pid} usa URI/URL não permitida em params.asset: {raw_str!r}")
+                continue
+            norm_posix = raw_str.replace("\\", "/")
+            if raw_str.startswith(("/", "\\")) or WIN_DRIVE_RE.match(raw_str) or Path(raw_str).is_absolute():
+                errors.append(f"{bid}:{pid} usa caminho absoluto não permitido: {raw_str!r}")
+                continue
+            if ".." in PurePosixPath(norm_posix).parts:
+                errors.append(f"{bid}:{pid} contém traversal '..' não permitido: {raw_str!r}")
+                continue
+            ext = PurePosixPath(norm_posix).suffix.lower()
+            if ext not in ALLOWED_IMAGE_EXTS:
+                errors.append(
+                    f"{bid}:{pid} extensão não suportada ({ext or 'sem extensão'}); use {', '.join(sorted(ALLOWED_IMAGE_EXTS))}"
+                )
+                continue
+
+            if sb_root is None:
+                clean_rel = PurePosixPath(norm_posix).as_posix().lstrip("./")
+                url_map[raw_str] = f"./assets/{clean_rel}"
+                continue
+
+            resolved = (sb_root / raw_str).resolve()
+            try:
+                rel_posix = resolved.relative_to(sb_root).as_posix()
+            except ValueError:
+                errors.append(f"{bid}:{pid} escapa do diretório do storyboard (symlink ou path): {raw_str!r}")
+                continue
+            if not resolved.is_file():
+                errors.append(f"{bid}:{pid} asset não encontrado: {raw_str!r} (esperado em {resolved})")
+                continue
+            size_bytes = resolved.stat().st_size
+            if size_bytes <= 0:
+                errors.append(f"{bid}:{pid} asset vazio (0 bytes): {raw_str!r}")
+                continue
+            if size_bytes > MAX_ASSET_BYTES:
+                mb = size_bytes / (1024 * 1024)
+                errors.append(f"{bid}:{pid} asset excede 4 MB ({mb:.2f} MB): {raw_str!r}")
+                continue
+            if size_bytes > WARN_ASSET_BYTES:
+                mb = size_bytes / (1024 * 1024)
+                warnings.append(f"Asset grande em {bid}:{pid} ({mb:.2f} MB > 2 MB): {raw_str!r}")
+
+            stage_rel = f"assets/{rel_posix}"
+            url = f"./{stage_rel}"
+            url_map[raw_str] = url
+            if rel_posix not in staged_by_rel:
+                staged_by_rel[rel_posix] = {
+                    "source": str(resolved),
+                    "rel_posix": rel_posix,
+                    "stage_rel": stage_rel,
+                    "url": url,
+                    "bytes": size_bytes,
+                    "sha256": _sha256_file(resolved),
+                }
+
+    return list(staged_by_rel.values()), url_map, errors, warnings
 
 
 def _walk_strings(obj: Any, path: str = "$") -> list[tuple[str, str]]:
@@ -96,6 +219,7 @@ def check_build3d_storyboard(
     sb: dict[str, Any],
     *,
     template_html: str | None = None,
+    storyboard_dir: Path | None = None,
     words: list[dict[str, Any]] | None = None,
     allow_short: bool = False,
     min_duration_sec: float = 60.0,
@@ -337,7 +461,153 @@ def check_build3d_storyboard(
     else:
         add_check("no_external_urls", True, "nenhuma URL externa detectada.")
 
-    # 10) aviso opcional: trigger_word não encontrado na narração do próprio beat
+    # 10) assets_valid (image_plane local, sem URL/traversal/symlink fora da pasta, <= 4 MB)
+    _, _, asset_errors, asset_warnings = collect_storyboard_assets(sb, storyboard_dir=storyboard_dir)
+    if asset_errors:
+        add_check("assets_valid", False, "; ".join(asset_errors[:5]))
+    elif asset_warnings:
+        msg = "; ".join(asset_warnings[:5])
+        warnings.extend(asset_warnings)
+        if strict:
+            add_check("assets_valid", False, f"[STRICT] {msg}")
+        else:
+            add_check("assets_valid", True, f"[AVISO] {msg}")
+    else:
+        add_check("assets_valid", True, "todos os assets image_plane são locais e válidos.")
+
+    # 11) pipe_run_valid (>= 2 pontos 3D finitos, distância consecutiva >= 1e-4, radius > 0)
+    pipe_errors: list[str] = []
+    for idx, b in enumerate(beats):
+        if not isinstance(b, dict):
+            continue
+        bid = str(b.get("id") or f"beat_{idx + 1}")
+        for p in b.get("parts_add") or []:
+            if not isinstance(p, dict) or str(p.get("type") or "").strip() != "pipe_run":
+                continue
+            pid = str(p.get("id") or "?")
+            params = p.get("params") if isinstance(p.get("params"), dict) else {}
+            pts = params.get("points")
+            if not isinstance(pts, list) or len(pts) < 2:
+                pipe_errors.append(f"{bid}:{pid} exige params.points com >= 2 pontos [x,y,z]")
+                continue
+            bad_pt = next((k for k, pt in enumerate(pts) if not _is_vec3(pt)), None)
+            if bad_pt is not None:
+                pipe_errors.append(f"{bid}:{pid} ponto #{bad_pt} inválido (esperado [x,y,z] finito)")
+                continue
+            for k in range(len(pts) - 1):
+                dx = float(pts[k + 1][0]) - float(pts[k][0])
+                dy = float(pts[k + 1][1]) - float(pts[k][1])
+                dz = float(pts[k + 1][2]) - float(pts[k][2])
+                if math.sqrt(dx * dx + dy * dy + dz * dz) < MIN_PIPE_SEGMENT_LEN:
+                    pipe_errors.append(f"{bid}:{pid} segmento {k}->{k + 1} tem comprimento zero")
+                    break
+            rad = params.get("radius", 0.12)
+            if not _is_finite_num(rad) or float(rad) <= 0.0:
+                pipe_errors.append(f"{bid}:{pid} exige params.radius > 0 (recebido {rad!r})")
+    if pipe_errors:
+        add_check("pipe_run_valid", False, "; ".join(pipe_errors[:5]))
+    else:
+        add_check("pipe_run_valid", True, "todas as peças pipe_run têm trajetória e raio válidos.")
+
+    # 12) repeat_valid (count 1..64, step [dx,dy,dz], bloqueia singleton dynamicHandles com count > 1)
+    repeat_errors: list[str] = []
+    for idx, b in enumerate(beats):
+        if not isinstance(b, dict):
+            continue
+        bid = str(b.get("id") or f"beat_{idx + 1}")
+        for p in b.get("parts_add") or []:
+            if not isinstance(p, dict):
+                continue
+            params = p.get("params") if isinstance(p.get("params"), dict) else {}
+            if "repeat" not in params or params["repeat"] is None:
+                continue
+            pid = str(p.get("id") or "?")
+            ptype = str(p.get("type") or "").strip()
+            rep = params["repeat"]
+            if not isinstance(rep, dict):
+                repeat_errors.append(f"{bid}:{pid} params.repeat deve ser objeto {{count, step}}")
+                continue
+            cnt = rep.get("count")
+            if not isinstance(cnt, int) or isinstance(cnt, bool) or cnt < 1 or cnt > MAX_REPEAT_COUNT:
+                repeat_errors.append(f"{bid}:{pid} repeat.count deve ser inteiro em [1, {MAX_REPEAT_COUNT}]")
+                continue
+            if not _is_vec3(rep.get("step")):
+                repeat_errors.append(f"{bid}:{pid} repeat.step deve ser [dx, dy, dz] finito")
+                continue
+            if cnt > 1 and ptype in SINGLETON_DYNAMIC_PART_TYPES:
+                repeat_errors.append(f"{bid}:{pid} tipo singleton {ptype!r} não suporta repeat.count > 1")
+    if repeat_errors:
+        add_check("repeat_valid", False, "; ".join(repeat_errors[:5]))
+    else:
+        add_check("repeat_valid", True, "todos os params.repeat estão válidos.")
+
+    # 13) label_anchor_valid (anchor_part existe até o beat e não foi ocultada; hide no mesmo beat também oculta!)
+    added_so_far: set[str] = set()
+    hidden_so_far: set[str] = set()
+    anchor_errors: list[str] = []
+    for idx, b in enumerate(beats):
+        if not isinstance(b, dict):
+            continue
+        bid = str(b.get("id") or f"beat_{idx + 1}")
+        for p in b.get("parts_add") or []:
+            if isinstance(p, dict) and str(p.get("id") or "").strip():
+                added_so_far.add(str(p["id"]).strip())
+        # Template aplica hideAtSec = tl.start_sec mesmo quando parts_hide ocorre no mesmo beat
+        for hid in b.get("parts_hide") or []:
+            if isinstance(hid, str) and hid.strip():
+                hidden_so_far.add(hid.strip())
+        lbl = b.get("label")
+        if not isinstance(lbl, dict):
+            continue
+        anchor_world = lbl.get("anchor_world")
+        if anchor_world is not None and not _is_vec3(anchor_world):
+            anchor_errors.append(f"{bid}: label.anchor_world inválido (esperado [x,y,z] finito)")
+        anchor_part = str(lbl.get("anchor_part") or "").strip()
+        if anchor_part:
+            if anchor_part not in added_so_far:
+                anchor_errors.append(f"{bid}: anchor_part {anchor_part!r} não existe ou só entra em beat posterior")
+            elif anchor_part in hidden_so_far:
+                anchor_errors.append(f"{bid}: anchor_part {anchor_part!r} já está oculta neste beat (ou ocultada no mesmo beat)")
+    if anchor_errors:
+        add_check("label_anchor_valid", False, "; ".join(anchor_errors[:5]))
+    else:
+        add_check("label_anchor_valid", True, "todas as âncoras de rótulo são válidas e visíveis.")
+
+    # 14) anim_delay_sec dentro da janela do beat (aviso; erro com --strict)
+    delay_warns: list[str] = []
+    for idx, b in enumerate(beats):
+        if not isinstance(b, dict):
+            continue
+        bid = str(b.get("id") or f"beat_{idx + 1}")
+        bdur = float(b.get("duration_sec") or 0.0)
+        for p in b.get("parts_add") or []:
+            if not isinstance(p, dict):
+                continue
+            delay = p.get("anim_delay_sec")
+            if delay is None:
+                continue
+            if not _is_finite_num(delay) or float(delay) < 0.0:
+                delay_warns.append(f"{bid}:{p.get('id', '?')} anim_delay_sec inválido ({delay!r})")
+                continue
+            d_val = float(delay)
+            a_dur = float(p.get("anim_duration_sec") or 0.55)
+            if bdur > 0 and d_val >= bdur:
+                delay_warns.append(
+                    f"{bid}:{p.get('id', '?')} anim_delay_sec={d_val:.2f}s >= duração do beat ({bdur:.2f}s)"
+                )
+            elif bdur > 0 and d_val + a_dur > bdur:
+                delay_warns.append(
+                    f"{bid}:{p.get('id', '?')} anim_delay_sec+anim_duration_sec ({d_val + a_dur:.2f}s) excede beat ({bdur:.2f}s)"
+                )
+    if delay_warns:
+        msg = "; ".join(delay_warns[:5])
+        warnings.extend(delay_warns)
+        if strict:
+            add_check("anim_delay_in_beat", False, msg)
+        else:
+            add_check("anim_delay_in_beat", True, f"[AVISO] {msg}")
+
+    # 15) aviso opcional: trigger_word não encontrado na narração do próprio beat
     if words is not None:
         from render_build3d import normalize_token  # import tardio evita ciclo
 
@@ -375,7 +645,8 @@ def main() -> int:
     parser.add_argument("--strict", action="store_true", help="Transforma avisos em reprovação.")
     args = parser.parse_args()
 
-    sb = load_json(Path(args.storyboard).resolve())
+    sb_path = Path(args.storyboard).resolve()
+    sb = load_json(sb_path)
     tpl_html = Path(args.template).resolve().read_text(encoding="utf-8") if args.template else None
     words_list: list[dict[str, Any]] | None = None
     if args.words:
@@ -385,6 +656,7 @@ def main() -> int:
     checks, warnings = check_build3d_storyboard(
         sb,
         template_html=tpl_html,
+        storyboard_dir=sb_path.parent,
         words=words_list,
         allow_short=args.allow_short,
         min_duration_sec=args.min_duration,

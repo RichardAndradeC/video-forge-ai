@@ -38,7 +38,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from ass_captions import build_ass_karaoke
-from build3d_guard import VALID_SFX_CUES, check_build3d_storyboard
+from build3d_guard import VALID_SFX_CUES, check_build3d_storyboard, collect_storyboard_assets
 from common import (
     FONTS_DIR,
     REPO_ROOT,
@@ -50,6 +50,7 @@ from common import (
     save_json,
     write_render_manifest,
 )
+from contact_sheet import build_grid_from_images, write_preview_markdown
 from qa_check import run_media_qa
 from viral_preset import resolve_viral_preset
 
@@ -75,7 +76,28 @@ MIME_TYPES: dict[str, str] = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
 }
+
+
+def resolve_preview_timestamp(beat: dict[str, Any], tl: dict[str, Any]) -> float:
+    """Calcula instante de preview após entrada + delay + animação das peças do beat."""
+    start_s = float(tl.get("start_sec", 0.0))
+    end_s = float(tl.get("end_sec", start_s + 1.0))
+    trig_s = float(tl.get("trigger_time_sec", start_s))
+    max_settle = 0.65
+    for p in (beat.get("parts_add") or []):
+        if not isinstance(p, dict):
+            continue
+        delay = max(0.0, float(p.get("anim_delay_sec") or 0.0))
+        anim_dur = max(0.15, float(p.get("anim_duration_sec") or 0.55))
+        if str(p.get("anim") or "none") == "none":
+            settle = delay + 0.1
+        else:
+            settle = delay + anim_dur + 0.1
+        max_settle = max(max_settle, settle)
+    ts = trig_s + max_settle
+    return round(max(start_s, min(ts, end_s - 0.1)), 2)
 
 
 def normalize_token(text: str) -> str:
@@ -290,8 +312,9 @@ def stage_build3d_bundle(
     *,
     vendor_three_dir: Path = DEFAULT_VENDOR_THREE_DIR,
     fonts_dir: Path = FONTS_DIR,
+    assets: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Monta `.render_stage/` 100% local e offline (`index.html`, `./vendor/three`, `./fonts`)."""
+    """Monta `.render_stage/` 100% local e offline (`index.html`, `./vendor/three`, `./fonts`, `./assets`)."""
     stage_dir.mkdir(parents=True, exist_ok=True)
     index_path = stage_dir / "index.html"
     index_path.write_text(injected_html, encoding="utf-8")
@@ -317,11 +340,37 @@ def stage_build3d_bundle(
             shutil.copy2(ttf, dest_fonts / ttf.name)
             copied_fonts.append(ttf.name)
 
+    dest_assets = stage_dir / "assets"
+    if dest_assets.exists():
+        shutil.rmtree(dest_assets)
+    copied_assets: list[dict[str, Any]] = []
+    if assets:
+        stage_root = stage_dir.resolve()
+        for item in assets:
+            src = Path(item["source"]).resolve()
+            stage_rel = str(item["stage_rel"])
+            dest = (stage_root / stage_rel).resolve()
+            try:
+                dest.relative_to(stage_root)
+            except ValueError as exc:
+                raise ValueError(f"Asset staged fora de .render_stage: {stage_rel!r}") from exc
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            copied_assets.append(
+                {
+                    "stage_rel": stage_rel,
+                    "url": str(item["url"]),
+                    "bytes": int(item["bytes"]),
+                    "sha256": str(item["sha256"]),
+                }
+            )
+
     return {
         "stage_dir": str(stage_dir),
         "index_html": str(index_path),
         "vendor_three_files": sorted(p.name for p in dest_vendor.iterdir() if p.is_file()),
         "fonts": copied_fonts,
+        "assets": copied_assets,
     }
 
 
@@ -479,6 +528,7 @@ def main() -> int:
     checks, warnings = check_build3d_storyboard(
         sb,
         template_html=scene_html,
+        storyboard_dir=sb_path.parent,
         words=words_list or None,
         allow_short=args.allow_short,
         strict=args.strict,
@@ -544,6 +594,11 @@ def main() -> int:
         )
         return 1
 
+    staged_assets, asset_url_map, asset_errors, _ = collect_storyboard_assets(sb, storyboard_dir=sb_path.parent)
+    if asset_errors and not args.force:
+        print(f"[ERRO] Assets image_plane inválidos: {'; '.join(asset_errors[:4])}", file=sys.stderr)
+        return 1
+
     stage_dir = (out_path.parent if out_path.suffix else out_path) / ".render_stage"
     injected_html = inject_build3d_config_html(
         scene_html,
@@ -551,6 +606,7 @@ def main() -> int:
             "storyboard": sb,
             "timeline": timeline,
             "viralPreset": preset_cfg["name"],
+            "assetUrlMap": asset_url_map,
         },
     )
     chromium_path = resolve_chromium_path(args.chromium_path)
@@ -558,7 +614,8 @@ def main() -> int:
         print(f"[ERRO] Executável Chromium não encontrado em: {chromium_path}", file=sys.stderr)
         return 1
 
-    stage_build3d_bundle(stage_dir, injected_html)
+    stage_info = stage_build3d_bundle(stage_dir, injected_html, assets=staged_assets)
+    asset_manifest = stage_info.get("assets", [])
     url = f"{STAGE_ORIGIN}/index.html"
 
     with sync_playwright() as p:
@@ -595,21 +652,73 @@ def main() -> int:
             preview_dir = out_path if out_path.suffix == "" else out_path.parent / "preview_frames"
             preview_dir.mkdir(parents=True, exist_ok=True)
             bounds_report: list[dict[str, Any]] = []
-            for idx, tl in enumerate(timeline):
-                ts = round(float(tl["trigger_time_sec"]) + 0.65, 2)
-                ts = min(ts, float(tl["end_sec"]) - 0.1)
+            frame_paths: list[Path] = []
+            captions: list[str] = []
+            for idx, (beat, tl) in enumerate(zip(beats, timeline)):
+                ts = resolve_preview_timestamp(beat, tl)
                 page.evaluate("(t) => window.renderAt(t)", ts)
                 frame_file = preview_dir / f"beat_{idx:02d}_{tl['id']}_{ts:.2f}s.png"
                 page.screenshot(path=str(frame_file), type="png")
+                frame_paths.append(frame_file)
                 bounds = page.evaluate("() => window.getLabelBounds()")
-                bounds_report.append({"beat": tl["id"], "t_sec": ts, **bounds})
-            save_json(preview_dir / "label_bounds.json", {"console_errors": console_errors, "beats": bounds_report})
+                lbl = beat.get("label") if isinstance(beat.get("label"), dict) else {}
+                lbl_text = str(lbl.get("text") or "").strip()
+                lbl_metric = str(lbl.get("metric") or "").strip()
+                label_full = f"{lbl_text} ({lbl_metric})" if (lbl_text and lbl_metric) else lbl_text
+                parts_added = [str(p.get("id") or "") for p in (beat.get("parts_add") or []) if isinstance(p, dict)]
+                narr = str(beat.get("narration") or "").strip()
+                bounds_report.append(
+                    {
+                        "beat": tl["id"],
+                        "kind": tl.get("kind", ""),
+                        "t_sec": ts,
+                        "label": label_full,
+                        "parts_added": parts_added,
+                        "narration": narr,
+                        **bounds,
+                    }
+                )
+                cap_lines = [f"#{idx + 1} {tl['id']} [{tl.get('kind', '')}] {ts:.2f}s"]
+                if label_full:
+                    cap_lines.append(f"Rótulo: {label_full}")
+                if parts_added:
+                    cap_lines.append(f"Peças: {', '.join(parts_added)}")
+                if narr:
+                    cap_lines.append(narr)
+                captions.append("\n".join(cap_lines))
+
+            save_json(
+                preview_dir / "label_bounds.json",
+                {"console_errors": console_errors, "assets": asset_manifest, "beats": bounds_report},
+            )
             browser.close()
+
+            montage_name: str | None = None
+            try:
+                montage_path = preview_dir / "preview_montage.png"
+                build_grid_from_images(frame_paths, montage_path, cols=3, tile_width=360, captions=captions)
+                montage_name = montage_path.name
+            except Exception as exc:  # noqa: BLE001
+                print(f"[AVISO] Falha ao gerar preview_montage.png (usando preview.md): {exc}", file=sys.stderr)
+            write_preview_markdown(
+                bounds_report,
+                preview_dir / "preview.md",
+                title=f"Preview Semântico — {sb.get('title') or sb.get('project_id', 'build3d')}",
+                montage_name=montage_name,
+            )
+
             overlaps = [b["beat"] for b in bounds_report if b.get("overlapsCaption")]
             if overlaps:
                 print(f"[ERRO] Sobreposição de rótulo na faixa de legenda: {', '.join(overlaps)}", file=sys.stderr)
                 return 1
-            print(f"[OK] {len(bounds_report)} frames de preview salvos em {preview_dir}.")
+            out_of_frame = [b["beat"] for b in bounds_report if b.get("anchorInFrame") is False]
+            if out_of_frame:
+                msg = f"Âncora fora do enquadramento em: {', '.join(out_of_frame)}"
+                if args.strict:
+                    print(f"[ERRO] {msg}", file=sys.stderr)
+                    return 1
+                print(f"[AVISO] {msg}", file=sys.stderr)
+            print(f"[OK] {len(bounds_report)} frames de preview salvos em {preview_dir} (montagem + preview.md).")
             return 0
 
         ffmpeg = find_ffmpeg()
@@ -692,7 +801,12 @@ def main() -> int:
             storyboard=str(sb_path),
             words=str(words_path_resolved) if words_path_resolved else None,
             source="render_build3d",
-            extra={"flow": "build3d", "total_frames": total_frames, "duration_sec": total_dur},
+            extra={
+                "flow": "build3d",
+                "total_frames": total_frames,
+                "duration_sec": total_dur,
+                "assets": asset_manifest,
+            },
         )
         print(f"[OK] build3d renderizado: {out_path} ({total_frames} frames, captions_burned={will_burn_captions}).")
 

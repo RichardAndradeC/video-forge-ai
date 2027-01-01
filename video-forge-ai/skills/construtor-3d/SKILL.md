@@ -17,7 +17,8 @@ Acione esta skill quando o pedido envolver:
 ## Fluxo Obrigatório (Zero Edição no Restante do Repo)
 1. **Storyboard (`schemas/build3d_storyboard.schema.json`):**
    - Parta de `templates/build3d_exemplo.json` (exemplo genérico de energia solar residencial — 100% original, nunca copie tema, personagem ou roteiro de terceiros).
-   - Prefira as primitivas genéricas compostas (`base`, `panel`, `tap`, `tree`, `character`, `house`, `box`, `cylinder`, `pipe`, `cone`, `slab`, `arch`). Tipos desconhecidos **reprovam** no guard e lançam erro no template (sem fallback silencioso para `box`).
+   - Prefira as primitivas genéricas compostas (`base`, `panel`, `tap`, `tree`, `character`, `house`, `box`, `cylinder`, `pipe`, `cone`, `slab`, `arch`, `image_plane`, `pipe_run`). Tipos desconhecidos **reprovam** no guard e lançam erro no template (sem fallback silencioso para `box`).
+   - Para visuais gerados por IA específicos do tema, use `image_plane` com `params.asset` relativo ao diretório do storyboard (`.png`/`.jpg`/`.jpeg`/`.webp`, até 4 MB). Para dutos/canos conectáveis, use `pipe_run` com `params.points` locais. Para cópias em série, use `params.repeat: {count, step}` (1–64) e `anim_delay_sec` opcional.
    - Ative o personagem reativo via `scene.character.enabled: true` (reage por pose a `hook`, `problem`, `solution` e `payoff`).
    - Todo beat exige `kind` explícito (`"hook" | "problem" | "solution" | "payoff"`) sem dois `problem` seguidos; todo beat com `parts_add` exige `label.text` e todo `payoff` exige número concreto.
    - Use `trigger_word` para cravar a entrada da peça e do SFX exatamente na palavra falada.
@@ -61,7 +62,7 @@ Acione esta skill quando o pedido envolver:
      --out work/preview \
      --preview
    ```
-   O preview grava `beat_XX_<id>.png` e `label_bounds.json` confirmando `overlapsCaption: false`.
+   O preview grava `beat_XX_<id>.png`, `preview_montage.png` (grade semântica com rodapé via Pillow ou grade FFmpeg), `preview.md` (tabela de aprovação) e `label_bounds.json` confirmando `overlapsCaption: false`, `anchorInFrame` e hashes SHA-256 dos assets.
 6. **Render final BT.709 + legenda cinética + manifesto `.render.json` + QA:**
    ```bash
    python3 video-forge-ai/scripts/render_build3d.py \

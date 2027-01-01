@@ -107,9 +107,8 @@ class TestBuild3DModule(unittest.TestCase):
         schema = common.load_json(REPO_ROOT / "schemas" / "build3d_storyboard.schema.json")
         enum_types = set(schema["properties"]["beats"]["items"]["properties"]["parts_add"]["items"]["properties"]["type"]["enum"])
         self.assertEqual(enum_types, set(build3d_guard.VALID_PART_TYPES))
-        for generic in ("base", "panel", "tap", "tree", "character", "house", "box", "cylinder", "pipe"):
-            self.assertIn(generic, enum_types)
-            self.assertRegex(self.tpl_html, rf"\b{generic}\(spec\)")
+        for ptype in sorted(enum_types):
+            self.assertRegex(self.tpl_html, rf"\b{re.escape(ptype)}\(spec\)", f"Builder ausente no template: {ptype}")
 
     def test_skill_uses_same_viral_preset_across_all_three_stages(self) -> None:
         skill_txt = (REPO_ROOT / "skills" / "construtor-3d" / "SKILL.md").read_text(encoding="utf-8")
@@ -354,6 +353,229 @@ class TestBuild3DModule(unittest.TestCase):
         cfg = viral_preset.resolve_viral_preset("retencao_dinamica", flow="build3d")
         self.assertEqual(cfg["flow"], "build3d")
         self.assertTrue(cfg["kinetic_captions"])
+
+    def test_generic_template_features_and_ndc_z_guard(self) -> None:
+        self.assertIn("THREE.TextureLoader", self.tpl_html)
+        self.assertIn("pendingTexturePromises", self.tpl_html)
+        self.assertIn("Promise.all(pendingTexturePromises)", self.tpl_html)
+        self.assertIn("inFrustumZ = _proj.z >= -1 && _proj.z <= 1", self.tpl_html)
+        self.assertIn("anchorInFrame", self.tpl_html)
+        self.assertIn("animDelaySec", self.tpl_html)
+        # updateBillboards deve rodar depois de updateCamera e antes de renderer.render
+        cam_pos = self.tpl_html.index("updateCamera(beatIdx, t);")
+        bb_pos = self.tpl_html.index("updateBillboards();", cam_pos)
+        rnd_pos = self.tpl_html.index("renderer.render(scene, camera);", bb_pos)
+        self.assertTrue(cam_pos < bb_pos < rnd_pos)
+        # renderer.compile deve rodar depois do await das texturas
+        await_pos = self.tpl_html.index("await Promise.all(pendingTexturePromises);")
+        comp_pos = self.tpl_html.index("renderer.compile(scene, camera);", await_pos)
+        self.assertLess(await_pos, comp_pos)
+
+    def test_assets_valid_staging_no_collision_and_webp_mime(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="vf_b3d_assets_") as td:
+            sb_dir = Path(td)
+            (sb_dir / "a").mkdir()
+            (sb_dir / "b").mkdir()
+            (sb_dir / "a" / "sprite.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+            (sb_dir / "b" / "sprite.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x01" * 64)
+            (sb_dir / "icon.webp").write_bytes(b"RIFF\x24\x00\x00\x00WEBP" + b"\x02" * 32)
+            # Symlink escapando da pasta do storyboard deve reprovar
+            outside = Path(td).parent / f"vf_ext_{sb_dir.name}.png"
+            outside.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x03" * 16)
+            try:
+                sym = sb_dir / "escape.png"
+                sym.symlink_to(outside)
+
+                good = copy.deepcopy(self.sb)
+                good["beats"][1].setdefault("parts_add", []).append(
+                    {"id": "img_a", "type": "image_plane", "params": {"asset": "a/sprite.png", "width": 2.0, "billboard": True}}
+                )
+                good["beats"][2].setdefault("parts_add", []).append(
+                    {"id": "img_b", "type": "image_plane", "params": {"asset": "b/sprite.png", "width": 1.8}}
+                )
+                good["beats"][3].setdefault("parts_add", []).append(
+                    {"id": "img_w", "type": "image_plane", "params": {"asset": "icon.webp"}}
+                )
+                checks, _ = build3d_guard.check_build3d_storyboard(good, storyboard_dir=sb_dir)
+                by_name = {c["check"]: c for c in checks}
+                self.assertTrue(by_name["assets_valid"]["passed"], by_name["assets_valid"]["detail"])
+
+                staged, url_map, errs, _ = build3d_guard.collect_storyboard_assets(good, storyboard_dir=sb_dir)
+                self.assertEqual(errs, [])
+                self.assertEqual(len(staged), 3)
+                self.assertNotEqual(url_map["a/sprite.png"], url_map["b/sprite.png"])
+
+                stage = sb_dir / ".render_stage"
+                injected = render_build3d.inject_build3d_config_html(
+                    self.tpl_html, {"storyboard": good, "timeline": [], "assetUrlMap": url_map}
+                )
+                info = render_build3d.stage_build3d_bundle(stage, injected, assets=staged)
+                self.assertEqual(len(info["assets"]), 3)
+                r_webp = render_build3d.resolve_stage_route_response(
+                    stage, f"{render_build3d.STAGE_ORIGIN}/assets/icon.webp"
+                )
+                assert r_webp is not None
+                self.assertEqual(r_webp[0], 200)
+                self.assertEqual(r_webp[1], "image/webp")
+
+                # Rejeita .., data:, URL externa, extensão inválida e symlink fora da pasta
+                for bad_ref in ("../fora.png", "data:image/png;base64,AAA", "https://x.com/a.png", "doc.pdf", "escape.png"):
+                    bad = copy.deepcopy(self.sb)
+                    bad["beats"][1].setdefault("parts_add", []).append({"id": "bad_img", "type": "image_plane", "params": {"asset": bad_ref}})
+                    c_bad, _ = build3d_guard.check_build3d_storyboard(bad, storyboard_dir=sb_dir)
+                    bn = {c["check"]: c["passed"] for c in c_bad}
+                    self.assertFalse(bn["assets_valid"], f"Deveria reprovar asset={bad_ref!r}")
+
+                # Arquivo > 4 MB reprova; > 2 MB avisa
+                big = sb_dir / "big.png"
+                big.write_bytes(b"\x00" * (2 * 1024 * 1024 + 10))
+                warn_sb = copy.deepcopy(self.sb)
+                warn_sb["beats"][1].setdefault("parts_add", []).append({"id": "big_ok", "type": "image_plane", "params": {"asset": "big.png"}})
+                c_warn, warns = build3d_guard.check_build3d_storyboard(warn_sb, storyboard_dir=sb_dir, strict=False)
+                self.assertTrue({c["check"]: c["passed"] for c in c_warn}["assets_valid"])
+                self.assertTrue(any("> 2 MB" in w for w in warns))
+
+                huge = sb_dir / "huge.png"
+                huge.write_bytes(b"\x00" * (4 * 1024 * 1024 + 10))
+                huge_sb = copy.deepcopy(self.sb)
+                huge_sb["beats"][1].setdefault("parts_add", []).append({"id": "huge_bad", "type": "image_plane", "params": {"asset": "huge.png"}})
+                c_huge, _ = build3d_guard.check_build3d_storyboard(huge_sb, storyboard_dir=sb_dir)
+                self.assertFalse({c["check"]: c["passed"] for c in c_huge}["assets_valid"])
+            finally:
+                if outside.exists():
+                    outside.unlink()
+
+    def test_pipe_run_repeat_label_anchor_and_anim_delay_checks(self) -> None:
+        good = copy.deepcopy(self.sb)
+        good["beats"][1].setdefault("parts_add", []).append(
+            {
+                "id": "duto_l",
+                "type": "pipe_run",
+                "params": {"points": [[0, 0, 0], [0, 2, 0], [3, 2, 0]], "radius": 0.14},
+            }
+        )
+        good["beats"][2].setdefault("parts_add", []).append(
+            {
+                "id": "fileira_caixas",
+                "type": "box",
+                "anim": "scale_pop",
+                "anim_delay_sec": 0.8,
+                "params": {"repeat": {"count": 4, "step": [2.0, 0.0, 0.0]}},
+            }
+        )
+        checks, _ = build3d_guard.check_build3d_storyboard(good)
+        by_name = {c["check"]: c for c in checks}
+        self.assertTrue(by_name["pipe_run_valid"]["passed"], by_name["pipe_run_valid"]["detail"])
+        self.assertTrue(by_name["repeat_valid"]["passed"], by_name["repeat_valid"]["detail"])
+        self.assertTrue(by_name["label_anchor_valid"]["passed"], by_name["label_anchor_valid"]["detail"])
+
+        # pipe_run com segmento zero ou radius <= 0
+        bad_pipe = copy.deepcopy(self.sb)
+        bad_pipe["beats"][1].setdefault("parts_add", []).append(
+            {"id": "p_zero", "type": "pipe_run", "params": {"points": [[1, 1, 1], [1, 1, 1]], "radius": 0.1}}
+        )
+        bp = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad_pipe)[0]}
+        self.assertFalse(bp["pipe_run_valid"])
+
+        bad_rad = copy.deepcopy(self.sb)
+        bad_rad["beats"][1].setdefault("parts_add", []).append(
+            {"id": "p_rad", "type": "pipe_run", "params": {"points": [[0, 0, 0], [1, 0, 0]], "radius": 0}}
+        )
+        br = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad_rad)[0]}
+        self.assertFalse(br["pipe_run_valid"])
+
+        # repeat > 64 e repeat > 1 em singleton dynamicHandles (tank)
+        bad_rep = copy.deepcopy(self.sb)
+        bad_rep["beats"][1].setdefault("parts_add", []).append(
+            {"id": "rep_65", "type": "box", "params": {"repeat": {"count": 65, "step": [1, 0, 0]}}}
+        )
+        bad_rep["beats"][2].setdefault("parts_add", []).append(
+            {"id": "rep_tank", "type": "tank", "params": {"repeat": {"count": 2, "step": [4, 0, 0]}}}
+        )
+        brep = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad_rep)[0]}
+        self.assertFalse(brep["repeat_valid"])
+
+        # label_anchor_valid: peça inexistente ou ocultada no mesmo beat
+        bad_anc = copy.deepcopy(self.sb)
+        bad_anc["beats"][1].setdefault("parts_add", []).append({"id": "temp_part", "type": "box"})
+        bad_anc["beats"][1]["parts_hide"] = ["temp_part"]
+        bad_anc["beats"][1]["label"]["anchor_part"] = "temp_part"
+        banc = {c["check"]: c["passed"] for c in build3d_guard.check_build3d_storyboard(bad_anc)[0]}
+        self.assertFalse(banc["label_anchor_valid"])
+
+        # anim_delay_sec >= beat duration gera aviso (e erro com --strict)
+        bad_delay = copy.deepcopy(self.sb)
+        bad_delay["beats"][1]["duration_sec"] = 3.0
+        bad_delay["beats"][1].setdefault("parts_add", []).append({"id": "late_box", "type": "box", "anim_delay_sec": 3.5})
+        cd_soft, d_warns = build3d_guard.check_build3d_storyboard(bad_delay, allow_short=True, strict=False)
+        self.assertTrue(d_warns)
+        self.assertTrue({c["check"]: c["passed"] for c in cd_soft}["anim_delay_in_beat"])
+        cd_strict, _ = build3d_guard.check_build3d_storyboard(bad_delay, allow_short=True, strict=True)
+        self.assertFalse({c["check"]: c["passed"] for c in cd_strict}["anim_delay_in_beat"])
+
+        # resolve_preview_timestamp deve esperar anim_delay_sec + anim_duration_sec
+        ts = render_build3d.resolve_preview_timestamp(
+            {"parts_add": [{"anim": "drop", "anim_delay_sec": 1.2, "anim_duration_sec": 0.6}]},
+            {"start_sec": 0.0, "end_sec": 5.0, "trigger_time_sec": 1.0},
+        )
+        self.assertGreaterEqual(ts, 2.9)
+        self.assertLessEqual(ts, 4.9)
+
+    def test_contact_sheet_preview_markdown_and_ffmpeg_montage_fallback(self) -> None:
+        import contact_sheet
+
+        with tempfile.TemporaryDirectory(prefix="vf_b3d_prev_") as td:
+            d = Path(td)
+            md_path = contact_sheet.write_preview_markdown(
+                [
+                    {
+                        "beat": "b1",
+                        "kind": "hook",
+                        "t_sec": 1.25,
+                        "label": "ENERGIA (2,2 kWh)",
+                        "parts_added": ["base", "painel"],
+                        "anchorInFrame": True,
+                        "overlapsCaption": False,
+                        "narration": "Veja como montar um sistema simples.",
+                    },
+                    {
+                        "beat": "b2",
+                        "kind": "problem",
+                        "t_sec": 4.5,
+                        "label": "PERDA",
+                        "parts_added": ["duto"],
+                        "anchorInFrame": False,
+                        "overlapsCaption": True,
+                        "narration": "Sem conexão correta há desperdício.",
+                    },
+                ],
+                d / "preview.md",
+            )
+            txt = md_path.read_text(encoding="utf-8")
+            self.assertIn("`b1`", txt)
+            self.assertIn("ENERGIA (2,2 kWh)", txt)
+            self.assertIn("FORA", txt)
+            self.assertIn("COLIDE", txt)
+
+            if common.find_ffmpeg():
+                imgs = []
+                for idx, color in enumerate(("steelblue", "darkorange")):
+                    p = d / f"f{idx}.png"
+                    subprocess.run(
+                        [common.find_ffmpeg(), "-y", "-f", "lavfi", "-i", f"color=c={color}:s=180x320:d=1", "-frames:v", "1", str(p)],
+                        check=True,
+                        capture_output=True,
+                    )
+                    imgs.append(p)
+                out_png = contact_sheet.build_grid_from_images(
+                    imgs,
+                    d / "preview_montage.png",
+                    cols=2,
+                    tile_width=180,
+                    captions=["#1 b1 [hook]\nTexto A", "#2 b2 [problem]\nTexto B"],
+                )
+                self.assertTrue(out_png.is_file())
+                self.assertGreater(out_png.stat().st_size, 500)
 
 
 if __name__ == "__main__":

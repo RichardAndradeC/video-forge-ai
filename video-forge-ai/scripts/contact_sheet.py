@@ -50,9 +50,71 @@ def build_grid_from_video(
     return out_png
 
 
-def build_grid_from_images(image_paths: list[Path], out_png: Path, *, cols: int = 3, tile_width: int = 360) -> Path:
+def _load_caption_font(size: int) -> Any:
+    """Carrega fonte TTF local (Inter) com fallback gracioso para fonte bitmap do Pillow."""
+    from PIL import ImageFont  # type: ignore
+    from common import FONTS_DIR
+
+    candidates = [
+        FONTS_DIR / "Inter[opsz,wght].ttf",
+        FONTS_DIR / "Oswald[wght].ttf",
+        FONTS_DIR / "Anton-Regular.ttf",
+    ]
+    for path in candidates:
+        if path.is_file():
+            try:
+                return ImageFont.truetype(str(path), size=size)
+            except OSError:
+                continue
+    return ImageFont.load_default()
+
+
+def _wrap_caption_lines(draw: Any, text: str, font: Any, max_width: int, max_lines: int = 5) -> list[str]:
+    """Quebra texto em linhas cabendo em `max_width` pixels, truncando com reticências se exceder `max_lines`."""
+    raw_lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+    out: list[str] = []
+    for raw in raw_lines:
+        words = raw.split()
+        if not words:
+            continue
+        cur = words[0]
+        for w in words[1:]:
+            trial = f"{cur} {w}"
+            bbox = draw.textbbox((0, 0), trial, font=font)
+            if (bbox[2] - bbox[0]) <= max_width:
+                cur = trial
+            else:
+                out.append(cur)
+                cur = w
+                if len(out) >= max_lines:
+                    break
+        if len(out) < max_lines:
+            out.append(cur)
+        if len(out) >= max_lines:
+            break
+    if len(out) == max_lines and raw_lines:
+        joined_orig = " ".join(" ".join(ln.split()) for ln in raw_lines)
+        joined_out = " ".join(out)
+        if len(joined_out) < len(joined_orig) and not out[-1].endswith("…"):
+            last = out[-1]
+            while last and draw.textbbox((0, 0), last + "…", font=font)[2] > max_width:
+                last = last[:-1].rstrip()
+            out[-1] = (last + "…") if last else "…"
+    return out
+
+
+def build_grid_from_images(
+    image_paths: list[Path],
+    out_png: Path,
+    *,
+    cols: int = 3,
+    tile_width: int = 360,
+    captions: list[str] | None = None,
+) -> Path:
     if not image_paths:
         raise ValueError("Nenhuma imagem fornecida para a folha de quadros.")
+    if captions is not None and len(captions) != len(image_paths):
+        raise ValueError(f"captions ({len(captions)}) deve ter o mesmo tamanho de image_paths ({len(image_paths)}).")
     rows = math.ceil(len(image_paths) / cols)
     try:
         from PIL import Image, ImageDraw  # type: ignore
@@ -60,21 +122,56 @@ def build_grid_from_images(image_paths: list[Path], out_png: Path, *, cols: int 
         first = Image.open(image_paths[0]).convert("RGB")
         tile_h = max(1, int(round(first.height * (tile_width / first.width))))
         pad = 10
-        canvas = Image.new("RGB", (cols * tile_width + (cols + 1) * pad, rows * tile_h + (rows + 1) * pad), (30, 32, 36))
+        footer_h = 0
+        font_hdr = None
+        font_body = None
+        wrapped_per_tile: list[list[str]] = []
+        line_h = 18
+
+        if captions is not None:
+            font_hdr = _load_caption_font(15)
+            font_body = _load_caption_font(13)
+            probe = ImageDraw.Draw(Image.new("RGB", (tile_width, 32)))
+            max_txt_w = max(80, tile_width - 16)
+            for idx, cap in enumerate(captions):
+                parts = str(cap or "").splitlines()
+                hdr = parts[0].strip() if parts else f"#{idx + 1}"
+                body = "\n".join(parts[1:]).strip()
+                hdr_lines = _wrap_caption_lines(probe, hdr, font_hdr, max_txt_w, max_lines=1)
+                body_lines = _wrap_caption_lines(probe, body, font_body, max_txt_w, max_lines=4) if body else []
+                wrapped_per_tile.append(hdr_lines + body_lines)
+            max_lines = max((len(lines) for lines in wrapped_per_tile), default=1)
+            footer_h = max(56, 16 + max_lines * line_h)
+
+        cell_h = tile_h + footer_h
+        canvas = Image.new(
+            "RGB",
+            (cols * tile_width + (cols + 1) * pad, rows * cell_h + (rows + 1) * pad),
+            (30, 32, 36),
+        )
         draw = ImageDraw.Draw(canvas)
         for idx, img_p in enumerate(image_paths):
             r, c = divmod(idx, cols)
             x = pad + c * (tile_width + pad)
-            y = pad + r * (tile_h + pad)
+            y = pad + r * (cell_h + pad)
             im = Image.open(img_p).convert("RGB").resize((tile_width, tile_h), Image.Resampling.LANCZOS)
             canvas.paste(im, (x, y))
-            draw.rectangle([x, y, x + 220, y + 26], fill=(20, 20, 24))
-            draw.text((x + 8, y + 6), f"#{idx + 1} {img_p.name[:24]}", fill=(244, 240, 232))
+            if captions is not None:
+                fy = y + tile_h
+                draw.rectangle([x, fy, x + tile_width, fy + footer_h], fill=(20, 22, 26))
+                draw.line([x, fy, x + tile_width, fy], fill=(64, 72, 84), width=1)
+                for l_idx, line_txt in enumerate(wrapped_per_tile[idx]):
+                    use_font = font_hdr if l_idx == 0 else font_body
+                    fill = (245, 184, 46) if l_idx == 0 else (244, 240, 232)
+                    draw.text((x + 8, fy + 8 + l_idx * line_h), line_txt, font=use_font, fill=fill)
+            else:
+                draw.rectangle([x, y, x + 220, y + 26], fill=(20, 20, 24))
+                draw.text((x + 8, y + 6), f"#{idx + 1} {img_p.name[:24]}", fill=(244, 240, 232))
         out_png.parent.mkdir(parents=True, exist_ok=True)
         canvas.save(out_png, optimize=True)
         return out_png
     except ImportError:
-        # Fallback via FFmpeg usando concat + tile
+        # Fallback via FFmpeg usando concat + tile (sem legenda gráfica; use preview.md ao lado)
         ffmpeg = find_ffmpeg()
         if not ffmpeg:
             raise RuntimeError("Instale Pillow ou FFmpeg para gerar folha de quadros a partir de imagens.")
@@ -108,6 +205,43 @@ def build_grid_from_images(image_paths: list[Path], out_png: Path, *, cols: int 
                 check=True,
             )
             return out_png
+
+
+def write_preview_markdown(
+    entries: list[dict[str, Any]],
+    out_md: Path,
+    *,
+    title: str = "Preview Semântico — build3d",
+    montage_name: str | None = "preview_montage.png",
+) -> Path:
+    """Grava `preview.md` tabular (stdlib pura) como acompanhamento/fallback sem Pillow."""
+    lines = [f"# {title}", ""]
+    if montage_name:
+        lines.extend([f"Montagem: `{montage_name}`", ""])
+    lines.extend(
+        [
+            "| # | Beat | Tipo | t (s) | Rótulo | Peças novas | Âncora | Legenda | Narração |",
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
+    )
+    for idx, e in enumerate(entries, start=1):
+        beat_id = str(e.get("beat") or f"beat_{idx}")
+        kind = str(e.get("kind") or "")
+        t_sec = f"{float(e.get('t_sec') or 0.0):.2f}"
+        label = str(e.get("label") or "—").replace("|", "\\|")
+        parts = ", ".join(str(p) for p in (e.get("parts_added") or [])) or "—"
+        in_frame = e.get("anchorInFrame")
+        anchor_str = "—" if in_frame is None else ("ok" if in_frame else "FORA")
+        overlap = "COLIDE" if e.get("overlapsCaption") else "ok"
+        narr = str(e.get("narration") or "").replace("\n", " ").replace("|", "\\|")
+        if len(narr) > 120:
+            narr = narr[:117] + "…"
+        lines.append(
+            f"| {idx} | `{beat_id}` | {kind} | {t_sec} | {label} | {parts} | {anchor_str} | {overlap} | {narr} |"
+        )
+    out_md.parent.mkdir(parents=True, exist_ok=True)
+    out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out_md
 
 
 def resolve_default_qa_timestamps(duration_sec: float) -> list[float]:
