@@ -1168,10 +1168,14 @@
         }
         const radialSegs = Math.max(6, Math.min(32, Math.round(Number(params.radial_segments ?? 12))));
         const capEnds = params.cap_ends !== undefined ? Boolean(params.cap_ends) : true;
+        const hasFlow = Boolean(params.flow && typeof params.flow === "object");
         const mat = new THREE.MeshStandardMaterial({
           color: spec.color || "#6B7785",
           metalness: Number(spec.metalness ?? 0.55),
-          roughness: Number(spec.roughness ?? 0.36)
+          roughness: Number(spec.roughness ?? 0.36),
+          transparent: hasFlow,
+          opacity: hasFlow ? 0.32 : 1.0,
+          depthWrite: !hasFlow
         });
         const jointGeo = new THREE.SphereGeometry(radius * 1.02, radialSegs, 8);
 
@@ -1201,7 +1205,7 @@
         }
 
         // Fluxo direcional interno (InstancedMesh filho do grupo da pipe_run)
-        if (params.flow && typeof params.flow === "object") {
+        if (hasFlow) {
           const fl = params.flow;
           const cumLen = [0];
           let totalLen = 0;
@@ -1215,11 +1219,16 @@
           }
           const spacing = Math.max(0.15, Number(fl.spacing ?? 0.6));
           const flowCount = Math.max(1, Math.min(200, Math.floor(totalLen / spacing)));
-          const pSize = Math.max(0.03, Number(fl.particle_size ?? (radius * 0.85)));
-          const flowGeo = new THREE.SphereGeometry(pSize, 8, 6);
-          const flowMat = new THREE.MeshBasicMaterial({ color: fl.color || "#38BDF8" });
+          const defaultFlowSize = Math.max(radius * 1.15, 0.08);
+          const pSize = Math.max(0.03, Number(fl.particle_size !== undefined ? fl.particle_size : defaultFlowSize));
+          const flowGeo = new THREE.SphereGeometry(pSize, 10, 8);
+          const flowMat = new THREE.MeshBasicMaterial({
+            color: fl.color || "#38BDF8",
+            toneMapped: false
+          });
           const inst = new THREE.InstancedMesh(flowGeo, flowMat, flowCount);
           inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          inst.renderOrder = 2;
           g.add(inst);
           flowEntries.push({
             inst,
@@ -2418,9 +2427,33 @@
       };
     }
 
+    const stageEl = document.getElementById("stage");
+    function setRenderScale(scale) {
+      const s = clamp(Number(scale || 1), 0.25, 1.0);
+      const targetW = Math.max(2, Math.round(WIDTH * s));
+      const targetH = Math.max(2, Math.round(HEIGHT * s));
+      if (stageEl) {
+        if (Math.abs(s - 1.0) < 1e-4) {
+          stageEl.style.width = "100vw";
+          stageEl.style.height = "100vh";
+          stageEl.style.transform = "";
+          stageEl.style.transformOrigin = "";
+        } else {
+          stageEl.style.width = `${WIDTH}px`;
+          stageEl.style.height = `${HEIGHT}px`;
+          stageEl.style.transform = `scale(${s})`;
+          stageEl.style.transformOrigin = "top left";
+        }
+      }
+      renderer.setPixelRatio(1);
+      renderer.setSize(targetW, targetH, false);
+      return { width: targetW, height: targetH, scale: s };
+    }
+
     window.prewarm = prewarm;
     window.renderAt = renderAt;
     window.getLabelBounds = getLabelBounds;
+    window.setRenderScale = setRenderScale;
     // Render frame 0 immediately so manual browser inspection also shows the scene
     renderAt(0);
   </script>

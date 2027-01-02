@@ -106,6 +106,7 @@ MAX_SCENE_COORD = 60.0
 RHYTHM_LONG_BEAT_SEC = 6.0
 RHYTHM_MIN_CAM_DISP = 0.5
 RHYTHM_MIN_FOV_DELTA = 2.0
+RHYTHM_MIN_COVERAGE_PCT = 30.0
 # Tipos que gravam handle único global em dynamicHandles (duplicar sobrescreveria o handle)
 SINGLETON_DYNAMIC_PART_TYPES: frozenset[str] = frozenset(
     {"tank", "first_flush", "character", "rain_cloud", "debris_leaves", "pump", "drip_network"}
@@ -275,9 +276,15 @@ def compute_rhythm_report(sb: dict[str, Any]) -> dict[str, Any]:
                 fov_delta = max(fov_delta, abs(float(cam_move["to_fov"]) - float(cam.get("fov") or 42)))
 
         b_char = b.get("character") if isinstance(b.get("character"), dict) else None
-        gesture = str(b_char.get("gesture")) if (b_char and b_char.get("gesture")) else str(b.get("kind") or "hook")
-        gesture_changed = (prev_gesture is not None and gesture != prev_gesture) or (b_char is not None and bool(b_char.get("pos")))
-        prev_gesture = gesture
+        explicit_gesture = str(b_char["gesture"]).strip() if (b_char and b_char.get("gesture")) else None
+        has_char_move = bool(b_char is not None and b_char.get("pos"))
+        gesture_changed = bool(
+            (explicit_gesture is not None and explicit_gesture != prev_gesture)
+            or has_char_move
+        )
+        if explicit_gesture is not None:
+            prev_gesture = explicit_gesture
+        gesture = explicit_gesture if explicit_gesture is not None else f"{b.get('kind') or 'hook'} (auto)"
 
         sfx_events = [e for e in (b.get("sfx_events") or []) if isinstance(e, dict) and str(e.get("cue") or "none") != "none"]
         has_single_sfx = str(b.get("sfx_cue") or "none") != "none"
@@ -362,8 +369,11 @@ def compute_rhythm_report(sb: dict[str, Any]) -> dict[str, Any]:
         )
 
     pct = round((covered_dur / total_dur) * 100.0, 1) if total_dur > 0 else 0.0
+    below_min = bool(beats) and total_dur > 0 and pct < RHYTHM_MIN_COVERAGE_PCT
     return {
         "pct_time_with_event": pct,
+        "min_coverage_pct": RHYTHM_MIN_COVERAGE_PCT,
+        "below_min_coverage": below_min,
         "static_beats": static_beats,
         "static_cameras": static_cameras,
         "hook_has_motion": hook_has_motion,
@@ -1286,6 +1296,19 @@ def check_build3d_storyboard(
         add_check("hook_sem_movimento", not strict, msg if strict else f"[AVISO] {msg}")
     else:
         add_check("hook_sem_movimento", True, "beat 0 possui elemento dinâmico.")
+    if rhythm.get("below_min_coverage"):
+        msg = (
+            f"cobertura de eventos visuais baixa: {rhythm['pct_time_with_event']:.1f}% "
+            f"(mínimo recomendado: {rhythm['min_coverage_pct']:.0f}%)"
+        )
+        warnings.append(msg)
+        add_check("cobertura_minima", not strict, msg if strict else f"[AVISO] {msg}")
+    else:
+        add_check(
+            "cobertura_minima",
+            True,
+            f"cobertura={rhythm['pct_time_with_event']:.1f}% (>= {rhythm['min_coverage_pct']:.0f}%).",
+        )
 
     # 14) anim_delay_sec dentro da janela do beat (aviso; erro com --strict)
     delay_warns: list[str] = []

@@ -631,6 +631,8 @@ class TestBuild3DModule(unittest.TestCase):
         static_sb["scene"]["character"] = {"enabled": False}
         static_sb["beats"][0]["camera"].pop("move", None)
         static_sb["beats"][0].pop("motions", None)
+        static_sb["beats"][0].pop("character", None)
+        static_sb["beats"][1].pop("character", None)
         for p in static_sb["beats"][0].get("parts_add") or []:
             p["anim"] = "none"
         static_sb["beats"][0]["duration_sec"] = 7.0
@@ -640,14 +642,37 @@ class TestBuild3DModule(unittest.TestCase):
         static_sb["beats"][1]["camera"]["fov"] = static_sb["beats"][0]["camera"]["fov"]
         static_sb["beats"][1]["camera"].pop("move", None)
         static_sb["beats"][1].pop("motions", None)
+        static_sb["beats"][1]["sfx_cue"] = "none"
         cs, _ = build3d_guard.check_build3d_storyboard(static_sb, allow_short=True, strict=True)
         by_n = {c["check"]: c["passed"] for c in cs}
         self.assertFalse(by_n["hook_sem_movimento"])
         self.assertFalse(by_n["beat_sem_evento"])
         self.assertFalse(by_n["camera_parada"])
 
+        # Alternância implícita de kind sem character declarado NÃO conta como evento
+        st_rhythm = build3d_guard.compute_rhythm_report(static_sb)
+        self.assertIn(static_sb["beats"][1]["id"], st_rhythm["static_beats"])
+        self.assertEqual(st_rhythm["beats"][1]["event_count"], 0)
+        self.assertTrue(st_rhythm["beats"][1]["gesture"].endswith("(auto)"))
+
+        # Storyboard com cobertura baixa (< 30%) falha em cobertura_minima sob --strict
+        low_cov = copy.deepcopy(self.sb)
+        for b in low_cov["beats"]:
+            b.pop("character", None)
+            b["camera"].pop("move", None)
+        low_rhythm = build3d_guard.compute_rhythm_report(low_cov)
+        self.assertLess(low_rhythm["pct_time_with_event"], 30.0)
+        self.assertTrue(low_rhythm["below_min_coverage"])
+        cl, _ = build3d_guard.check_build3d_storyboard(low_cov, strict=True)
+        self.assertFalse({c["check"]: c["passed"] for c in cl}["cobertura_minima"])
+
+        # Garantir ausência da flag removida -vsync em encode_preview_clip
+        cs_src = (REPO_ROOT / "scripts" / "contact_sheet.py").read_text(encoding="utf-8")
+        self.assertNotIn('"-vsync"', cs_src)
+
         rhythm = build3d_guard.compute_rhythm_report(self.sb)
         self.assertIn("pct_time_with_event", rhythm)
+        self.assertFalse(rhythm["below_min_coverage"])
         self.assertTrue(rhythm["hook_has_motion"])
 
         with tempfile.TemporaryDirectory(prefix="vf_b3d_rhythm_") as td:
@@ -949,6 +974,10 @@ class TestBuild3DModule(unittest.TestCase):
             "PAL.label_text_hex",
             "ClampToEdgeWrapping",
             "formatPtBrNumber",
+            "window.setRenderScale = setRenderScale",
+            "opacity: hasFlow ? 0.32 : 1.0",
+            "toneMapped: false",
+            "inst.renderOrder = 2",
         ]
         for mk in markers:
             self.assertIn(mk, self.tpl_html, f"Marcador ausente em scene_build3d_base.html: {mk}")

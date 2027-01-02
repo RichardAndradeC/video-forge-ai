@@ -259,8 +259,6 @@ def encode_preview_clip(
                 vf,
                 "-r",
                 str(fps_val),
-                "-vsync",
-                "cfr",
                 "-c:v",
                 "libx264",
                 "-preset",

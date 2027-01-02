@@ -589,7 +589,13 @@ def main() -> int:
     parser.add_argument(
         "--preview-clip",
         action="store_true",
-        help="Gera preview_clip.mp4 leve (540x960 @ 12fps) junto com --preview.",
+        help="Gera preview_clip.mp4 leve (meia resolução) junto com --preview.",
+    )
+    parser.add_argument(
+        "--preview-clip-fps",
+        type=int,
+        default=12,
+        help="FPS do preview_clip.mp4 (padrão: 12).",
     )
     parser.add_argument("--dry-run", action="store_true", help="Valida guard e grava plano JSON sem Playwright/FFmpeg.")
     parser.add_argument("--emit-project", default=None, help="Grava project.json com sfx_events para build_audio.py.")
@@ -807,10 +813,15 @@ def main() -> int:
                 if not ffmpeg_clip:
                     print("[AVISO] FFmpeg ausente; preview_clip.mp4 não gerado.", file=sys.stderr)
                 else:
-                    clip_fps = 12
-                    clip_w, clip_h = (540, 960) if height >= width else (960, 540)
+                    clip_fps = max(1, min(30, int(args.preview_clip_fps or 12)))
+                    clip_scale = 0.5
+                    clip_w = max(2, int(round(width * clip_scale)) & ~1)
+                    clip_h = max(2, int(round(height * clip_scale)) & ~1)
                     clip_path = preview_dir / "preview_clip.mp4"
                     clip_frames = max(1, int(round(total_dur * clip_fps)))
+                    # Renderiza já em meia resolução (4x menos pixels no SwiftShader + JPEG encode)
+                    page.set_viewport_size({"width": clip_w, "height": clip_h})
+                    page.evaluate("(s) => window.setRenderScale(s)", clip_w / max(1, width))
                     clip_cmd = [
                         ffmpeg_clip,
                         "-y",
@@ -823,7 +834,7 @@ def main() -> int:
                         "-i",
                         "-",
                         "-vf",
-                        f"scale={clip_w}:{clip_h}:flags=lanczos,scale=in_range=pc:out_range=tv,format=yuv420p",
+                        f"scale={clip_w}:{clip_h},scale=in_range=pc:out_range=tv,format=yuv420p",
                         "-c:v",
                         "libx264",
                         "-preset",
