@@ -107,6 +107,7 @@ RHYTHM_LONG_BEAT_SEC = 6.0
 RHYTHM_MIN_CAM_DISP = 0.5
 RHYTHM_MIN_FOV_DELTA = 2.0
 RHYTHM_MIN_COVERAGE_PCT = 30.0
+RHYTHM_HOOK_WINDOW_SEC = 2.0
 # Tipos que gravam handle único global em dynamicHandles (duplicar sobrescreveria o handle)
 SINGLETON_DYNAMIC_PART_TYPES: frozenset[str] = frozenset(
     {"tank", "first_flush", "character", "rain_cloud", "debris_leaves", "pump", "drip_network"}
@@ -217,10 +218,6 @@ def _vec_dist(a: list[Any], b: list[Any]) -> float:
 def compute_rhythm_report(sb: dict[str, Any]) -> dict[str, Any]:
     """Calcula métricas objetivas de ritmo visual por beat e do episódio inteiro."""
     beats = sb.get("beats") if isinstance(sb.get("beats"), list) else []
-    char_cfg = (sb.get("scene") or {}).get("character") if isinstance(sb.get("scene"), dict) else {}
-    char_global_on = bool(isinstance(char_cfg, dict) and char_cfg.get("enabled"))
-    hook_card = sb.get("hook_card") if isinstance(sb.get("hook_card"), dict) else {}
-    hook_card_on = bool(hook_card.get("line_top") or hook_card.get("line_accent"))
 
     # Mapear quais fluxos pipe_run estão ativos a partir de qual beat index
     beat_idx_by_id = {str(b.get("id") or ""): i for i, b in enumerate(beats) if isinstance(b, dict)}
@@ -329,7 +326,6 @@ def compute_rhythm_report(sb: dict[str, Any]) -> dict[str, Any]:
             or active_particles_count > 0
             or gesture_changed
             or (b.get("effects") or {}).get("highlight_part")
-            or (i == 0 and (char_global_on or hook_card_on or b_char))
         )
         if dur > RHYTHM_LONG_BEAT_SEC and not has_visual_event:
             static_beats.append(bid)
@@ -357,15 +353,33 @@ def compute_rhythm_report(sb: dict[str, Any]) -> dict[str, Any]:
         b0 = beats[0]
         b0_parts = [p for p in (b0.get("parts_add") or []) if isinstance(p, dict)]
         b0_cam = b0.get("camera") if isinstance(b0.get("camera"), dict) else {}
+        b0_move = b0_cam.get("move") if isinstance(b0_cam.get("move"), dict) else None
+        b0_motions = [m for m in (b0.get("motions") or []) if isinstance(m, dict)]
+        b0_char = b0.get("character") if isinstance(b0.get("character"), dict) else None
+        b0_char_delay = float(b0_char.get("delay_sec") or 0.0) if b0_char else 0.0
+        b0_char_active = bool(
+            b0_char
+            and b0_char_delay < RHYTHM_HOOK_WINDOW_SEC
+            and (
+                bool(b0_char.get("pos"))
+                or (str(b0_char.get("gesture") or "").strip().lower() not in ("", "idle"))
+            )
+        )
         hook_has_motion = bool(
-            b0_cam.get("move")
-            or (b0.get("motions") or [])
-            or any(str(p.get("anim") or "none") != "none" for p in b0_parts)
-            or any(str(p.get("type") or "") == "particles" for p in b0_parts)
+            (b0_move is not None and float(b0_move.get("delay_sec") or 0.0) < RHYTHM_HOOK_WINDOW_SEC)
+            or any(float(m.get("delay_sec") or 0.0) < RHYTHM_HOOK_WINDOW_SEC for m in b0_motions)
+            or any(
+                str(p.get("anim") or "none") != "none"
+                and float(p.get("anim_delay_sec") or 0.0) < RHYTHM_HOOK_WINDOW_SEC
+                for p in b0_parts
+            )
+            or any(
+                str(p.get("type") or "") == "particles"
+                and float(p.get("anim_delay_sec") or 0.0) < RHYTHM_HOOK_WINDOW_SEC
+                for p in b0_parts
+            )
             or any(s == 0 for s in flow_starts)
-            or b0.get("character")
-            or char_global_on
-            or hook_card_on
+            or b0_char_active
         )
 
     pct = round((covered_dur / total_dur) * 100.0, 1) if total_dur > 0 else 0.0
@@ -1291,11 +1305,14 @@ def check_build3d_storyboard(
     else:
         add_check("camera_parada", True, "deslocamento/variação de câmera adequados.")
     if not rhythm["hook_has_motion"]:
-        msg = "beat 0 (hook) sem movimento nos 2 primeiros segundos (sem camera.move, motions, anim, personagem ou hook_card)"
+        msg = (
+            f"beat 0 (hook) sem movimento real nos {RHYTHM_HOOK_WINDOW_SEC:.0f} primeiros segundos "
+            "(exige camera.move, motions, anim, partículas, fluxo ou gesto/locomoção declarada != idle)"
+        )
         warnings.append(msg)
         add_check("hook_sem_movimento", not strict, msg if strict else f"[AVISO] {msg}")
     else:
-        add_check("hook_sem_movimento", True, "beat 0 possui elemento dinâmico.")
+        add_check("hook_sem_movimento", True, f"beat 0 possui movimento nos {RHYTHM_HOOK_WINDOW_SEC:.0f} primeiros segundos.")
     if rhythm.get("below_min_coverage"):
         msg = (
             f"cobertura de eventos visuais baixa: {rhythm['pct_time_with_event']:.1f}% "

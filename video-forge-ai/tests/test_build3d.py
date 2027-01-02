@@ -655,6 +655,21 @@ class TestBuild3DModule(unittest.TestCase):
         self.assertEqual(st_rhythm["beats"][1]["event_count"], 0)
         self.assertTrue(st_rhythm["beats"][1]["gesture"].endswith("(auto)"))
 
+        # Garantir que hook_card + scene.character.enabled + gesto idle sozinhos NÃO passam no gancho
+        fake_hook = copy.deepcopy(static_sb)
+        fake_hook["hook_card"] = {"line_top": "TÍTULO", "line_accent": "PARADO"}
+        fake_hook["scene"]["character"] = {"enabled": True}
+        fake_hook["beats"][0]["character"] = {"gesture": "idle"}
+        cfh, _ = build3d_guard.check_build3d_storyboard(fake_hook, allow_short=True, strict=True)
+        self.assertFalse({c["check"]: c["passed"] for c in cfh}["hook_sem_movimento"])
+
+        # Movimento atrasado (> 2s) no hook também falha
+        late_hook = copy.deepcopy(fake_hook)
+        late_hook["beats"][0].pop("character", None)
+        late_hook["beats"][0]["camera"]["move"] = {"to_pos": [8, 5, 8], "delay_sec": 3.0, "duration_sec": 2.0}
+        clh, _ = build3d_guard.check_build3d_storyboard(late_hook, allow_short=True, strict=True)
+        self.assertFalse({c["check"]: c["passed"] for c in clh}["hook_sem_movimento"])
+
         # Storyboard com cobertura baixa (< 30%) falha em cobertura_minima sob --strict
         low_cov = copy.deepcopy(self.sb)
         for b in low_cov["beats"]:
